@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Settings,
   SkipForward,
-  Sparkles,
   Square,
   Upload,
   Video,
@@ -502,8 +501,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const [customTitle, setCustomTitle] = useState<string | null>(null);
   const [profile, setProfile] = useState<"ballad_arp" | "ballad_pulse">("ballad_arp");
   const [granularity, setGranularity] = useState<"beat" | "half_bar">("half_bar");
-  const [visualTheme, setVisualTheme] = useState<"concert" | "garden" | "pipes" | "vinyl">("concert");
-  const visualThemeRef = useRef<"concert" | "garden" | "pipes" | "vinyl">("concert");
+  const [visualTheme, setVisualTheme] = useState<"concert" | "pipes" | "vinyl">("concert");
+  const visualThemeRef = useRef<"concert" | "pipes" | "vinyl">("concert");
   const [soundMode, setSoundMode] = useState<InstrumentSoundMode>("piano");
   const [instrumentLoading, setInstrumentLoading] = useState(false);
   const vinylSpriteRef = useRef<HTMLCanvasElement | null>(null);
@@ -1505,7 +1504,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       const currentTheme = visualThemeRef.current;
       const isVinylTheme = currentTheme === "vinyl";
       const isPipesTheme = currentTheme === "pipes";
-      const isGardenTheme = currentTheme === "garden";
       const isConcertTheme = currentTheme === "concert";
 
       if (isVinylTheme) {
@@ -1734,39 +1732,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           }
           ctx.restore();
         }
-      } else if (isGardenTheme) {
-        // --- MOONLIGHT GARDEN ("달빛 정원"): Minimalist Serene Concert Stage (Midnight Indigo & Champagne) ---
-        st.vinylGlow *= Math.pow(0.945, dt * 0.0625);
-        const touchBreath = st.vinylGlow;
-
-        const bgGrad = ctx.createRadialGradient(
-          w * 0.5,
-          h * 0.46,
-          20,
-          w * 0.5,
-          h * 0.50,
-          Math.max(w, h) * 0.84,
-        );
-        bgGrad.addColorStop(0, "#0e1630");
-        bgGrad.addColorStop(0.54, "#070c1c");
-        bgGrad.addColorStop(1, "#03050c");
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, w, h);
-
-        // Soft ambient stage breathing light (responds gently to touch, zero clutter)
-        const stageGlow = ctx.createRadialGradient(
-          w * 0.5,
-          h * 0.52,
-          10,
-          w * 0.5,
-          h * 0.52,
-          Math.max(w, h) * 0.54,
-        );
-        stageGlow.addColorStop(0, `rgba(118, 152, 224, ${0.065 + touchBreath * 0.05})`);
-        stageGlow.addColorStop(0.5, `rgba(198, 182, 228, ${0.025 + touchBreath * 0.025})`);
-        stageGlow.addColorStop(1, "rgba(3, 5, 12, 0)");
-        ctx.fillStyle = stageGlow;
-        ctx.fillRect(0, 0, w, h);
       } else if (bgCanvasRef.current) {
         ctx.drawImage(bgCanvasRef.current, 0, 0, w, h);
       } else {
@@ -2007,167 +1972,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             } else {
               ctx.globalAlpha = 0.24 * (1 - finaleExpand);
               ctx.fillStyle = "rgb(75, 135, 152)";
-            }
-            ctx.beginPath();
-            ctx.arc(dx, dy, r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      } else if (isGardenTheme) {
-        // --- MOONLIGHT GARDEN ("달빛 정원"): Pure Atmospheric Stage — Zero Clutter, Rising Moonlight Resonance ---
-        // Distinct Midnight Sapphire -> Periwinkle -> Silver Mist -> Moonlight Champagne palette (screen-blended optical light)
-        const STAGE_PALETTE: Array<[number, number, number]> = [
-          [76, 114, 212],  // 0: deep twilight sapphire (bass)
-          [116, 144, 226], // 1: soft periwinkle
-          [166, 188, 236], // 2: moonlight mist
-          [216, 222, 242], // 3: pearl silver
-          [246, 222, 166], // 4: warm champagne moonlight (melody)
-        ];
-
-        const drawOpticalLight = (
-          x: number,
-          y: number,
-          radius: number,
-          r: number,
-          g: number,
-          b: number,
-          alpha: number,
-          isStruck: boolean,
-        ) => {
-          if (radius <= 0.5 || alpha <= 0.005) return;
-          const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
-          if (isStruck) {
-            grad.addColorStop(0, `rgba(255, 250, 238, ${Math.min(1, alpha * 0.92)})`);
-            grad.addColorStop(0.22, `rgba(${Math.min(255, r + 26)}, ${Math.min(255, g + 24)}, ${Math.min(255, b + 18)}, ${alpha * 0.65})`);
-            grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${alpha * 0.22})`);
-            grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-          } else {
-            grad.addColorStop(0, `rgba(${Math.min(255, r + 32)}, ${Math.min(255, g + 30)}, ${Math.min(255, b + 24)}, ${alpha * 0.88})`);
-            grad.addColorStop(0.28, `rgba(${r}, ${g}, ${b}, ${alpha * 0.46})`);
-            grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, ${alpha * 0.12})`);
-            grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-          }
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(x, y, radius, 0, Math.PI * 2);
-          ctx.fill();
-        };
-
-        // 1) Subtle, slow-breathing background bokeh light clouds (soft depth of field)
-        for (let i = 0; i < bgBokehRef.current.length; i += 1) {
-          const b = bgBokehRef.current[i];
-          const [br, bg, bb] = STAGE_PALETTE[b.tintIndex % 3];
-          const bx = b.x + Math.sin(now * 0.00022 + i) * 12;
-          const by = b.y + Math.cos(now * 0.00018 + i * 1.4) * 10;
-          drawOpticalLight(bx, by, b.radius * 1.15, br, bg, bb, b.blurHi ? 0.09 : 0.14, false);
-        }
-
-        // 2) Serene upward-drifting moonlight resonance motes (gentle evening-sky rise on touch)
-        const pDecay = Math.pow(0.962, 0.0625 * dt);
-        for (let i = st.particles.length - 1; i >= 0; i--) {
-          const p = st.particles[i];
-          const nVal = perlin.get(0.0045 * p.x, 0.0045 * p.y, p.perlinZ);
-          const vx = Math.cos(nVal * Math.PI * 2) * 0.048 * dt;
-          const vy = -(0.058 + Math.abs(Math.sin(nVal * Math.PI * 2)) * 0.052) * dt;
-          p.x = p.x + vx - camDeltaPx * 0.65;
-          p.y = p.y + vy;
-          p.perlinZ = p.perlinZ + 0.006 > 1 ? 0 : p.perlinZ + 0.006;
-          p.scale *= Math.pow(0.978, 0.0625 * dt);
-          p.alpha *= pDecay;
-
-          if (p.alpha < 0.012 || p.y < -p.scale || p.x < -p.scale) {
-            st.particles.splice(i, 1);
-            continue;
-          }
-          const [mr, mg, mb] = STAGE_PALETTE[Math.min(STAGE_PALETTE.length - 1, p.tintIndex)];
-          drawOpticalLight(p.x, p.y, p.scale * 0.52, mr, mg, mb, p.alpha * 0.68, true);
-        }
-
-        // 3) Floating musical lights — clean horizontal flow right -> left, rising softly on strike
-        const bubbleDecay = Math.pow(0.9, 0.0625 * dt);
-        const playedAlphaDecay = Math.pow(0.954, 0.0625 * dt);
-
-        for (const nv of st.notes) {
-          if (nv.isFollower || nv.alpha < 0.012) continue;
-
-          if (nv.isPlayed) {
-            nv.alpha *= playedAlphaDecay;
-            // Gentle upward sky-lantern float after being struck
-            nv.curY -= 0.000038 * dt * (0.35 + nv.alpha * 0.65);
-          } else if (nv.bubbleScale > 0.001) {
-            nv.bubbleScale *= bubbleDecay;
-          }
-
-          const sx = warpX(nv.curX, st.camAtPixel, w);
-          if (sx < -160 || sx > w + 160) continue;
-          const sy = nv.curY * h;
-
-          const palIdx = Math.min(STAGE_PALETTE.length - 1, nv.tintIndex);
-          const [cr, cg, cb] = STAGE_PALETTE[palIdx];
-          const baseRadius = Math.max(13, Math.min(30, 0.003125 * h * 0.5 * nv.sizeMul * 42));
-
-          const ageMs = nv.isPlayed && nv.playedAtMs > 0 ? Math.max(0, now - nv.playedAtMs) : 0;
-          const hitBloom = nv.isPlayed ? Math.exp(-ageMs / 380) : 0;
-          const drawRadius = nv.isPlayed
-            ? baseRadius * (1.28 + hitBloom * 1.42)
-            : baseRadius * (1 + nv.bubbleScale * 0.65);
-
-          if (
-            nv.isPlayed &&
-            nv.emitParticlesAllowed &&
-            nv.alpha > 0.08 &&
-            st.particles.length < 48 &&
-            Math.random() < 0.28
-          ) {
-            st.particles.push({
-              x: sx + (Math.random() - 0.5) * baseRadius * 0.85,
-              y: sy + (Math.random() - 0.5) * baseRadius * 0.55,
-              scale: baseRadius * (0.65 + Math.random() * 0.75),
-              alpha: 0.84,
-              tintIndex: palIdx,
-              perlinZ: Math.random(),
-            });
-          }
-
-          drawOpticalLight(
-            sx,
-            sy,
-            drawRadius,
-            cr,
-            cg,
-            cb,
-            nv.isPlayed ? nv.alpha * 0.96 : 0.80 + nv.bubbleScale * 0.20,
-            nv.isPlayed,
-          );
-        }
-
-        // 4) Bottom Moonlight Mini-Score Tapestry (rises gracefully on 100% finale)
-        if (st.miniDots.length > 0) {
-          const marginX = w * (0.14 - finaleExpand * 0.03);
-          const scoreW = w - marginX * 2;
-          const miniTop = h - 68;
-          const miniH = 34;
-          const curTop = miniTop + (h * 0.14 - miniTop) * finaleExpand;
-          const curH = miniH + (h * 0.27 - miniH) * finaleExpand;
-          const dotScale = 1 + finaleExpand * 1.85;
-
-          for (const d of st.miniDots) {
-            const played = st.isCompleted || d.bunchIndex < st.nextTargetBunchIndex;
-            const dx = marginX + d.normX * scoreW;
-            const dy = curTop + d.normY * curH;
-            const r = d.radius * dotScale;
-
-            if (played) {
-              const [cr, cg, cb] = STAGE_PALETTE[Math.min(STAGE_PALETTE.length - 1, d.tintIndex)];
-              const shimmer =
-                finaleExpand > 0.1
-                  ? 0.56 + 0.18 * Math.sin(now * 0.0016 + d.normX * 7)
-                  : 0.86;
-              ctx.globalAlpha = shimmer;
-              ctx.fillStyle = `rgb(${Math.min(255, cr + 18)}, ${Math.min(255, cg + 18)}, ${Math.min(255, cb + 14)})`;
-            } else {
-              ctx.globalAlpha = 0.22 * (1 - finaleExpand);
-              ctx.fillStyle = "rgb(122, 152, 218)";
             }
             ctx.beginPath();
             ctx.arc(dx, dy, r, 0, Math.PI * 2);
@@ -2879,29 +2683,19 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             onClick={(e) => {
               e.stopPropagation();
               setVisualTheme((t) =>
-                t === "concert"
-                  ? "garden"
-                  : t === "garden"
-                    ? "pipes"
-                    : t === "pipes"
-                      ? "vinyl"
-                      : "concert",
+                t === "concert" ? "pipes" : t === "pipes" ? "vinyl" : "concert",
               );
             }}
             className={`inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:px-3 sm:text-xs ${
-              visualTheme === "garden"
-                ? "border border-[#f0d9a0]/65 bg-[#1b2240]/75 text-[#fdf5e2] hover:bg-[#242d52]/85"
-                : visualTheme === "pipes"
-                  ? "border border-[#e4c88b]/60 bg-[#e4c88b]/20 text-[#f8eed6]"
-                  : visualTheme === "vinyl"
-                    ? "border border-[#d8c08a]/60 bg-[#d8c08a]/25 text-[#f7ecd2]"
-                    : "border border-cyan-300/45 bg-cyan-400/15 text-cyan-50 hover:bg-cyan-400/25"
+              visualTheme === "pipes"
+                ? "border border-[#e4c88b]/60 bg-[#e4c88b]/20 text-[#f8eed6]"
+                : visualTheme === "vinyl"
+                  ? "border border-[#d8c08a]/60 bg-[#d8c08a]/25 text-[#f7ecd2]"
+                  : "border border-cyan-300/45 bg-cyan-400/15 text-cyan-50 hover:bg-cyan-400/25"
             }`}
-            title="연주장 → 달빛 정원 → 리사이틀 바 → 턴테이블"
+            title="연주장 → 리사이틀 바 → 턴테이블"
           >
-            {visualTheme === "garden" ? (
-              <Sparkles className="h-3.5 w-3.5 text-[#f5dc9c]" />
-            ) : visualTheme === "pipes" ? (
+            {visualTheme === "pipes" ? (
               <BarChart3 className="h-3.5 w-3.5 text-[#e4c88b]" />
             ) : visualTheme === "vinyl" ? (
               <Disc3 className="h-3.5 w-3.5 text-[#d8c08a]" />
@@ -2909,13 +2703,11 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
               <Music className="h-3.5 w-3.5 text-cyan-200" />
             )}
             <span className="hidden sm:inline">
-              {visualTheme === "garden"
-                ? "달빛 정원"
-                : visualTheme === "pipes"
-                  ? "리사이틀 바"
-                  : visualTheme === "vinyl"
-                    ? "턴테이블"
-                    : "연주장"}
+              {visualTheme === "pipes"
+                ? "리사이틀 바"
+                : visualTheme === "vinyl"
+                  ? "턴테이블"
+                  : "연주장"}
             </span>
           </button>
 
