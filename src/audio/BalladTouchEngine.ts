@@ -539,13 +539,13 @@ export class BalladTouchEngine {
     // 콘서트홀 목재 반사음 질감 (고역 치찰음 부드럽게 롤오프)
     const hallTone = ctx.createBiquadFilter();
     hallTone.type = "lowpass";
-    hallTone.frequency.value = 3800;
+    hallTone.frequency.value = 4600;
     hallTone.Q.value = 0.5;
 
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.0001, t0);
-    master.gain.linearRampToValueAtTime(0.85, t0 + 0.9);
-    master.gain.setValueAtTime(0.85, t0 + 3.4);
+    master.gain.linearRampToValueAtTime(1.45, t0 + 0.85);
+    master.gain.setValueAtTime(1.45, t0 + 3.4);
     master.gain.exponentialRampToValueAtTime(0.0001, t0 + totalDur);
 
     hallTone.connect(master);
@@ -584,8 +584,8 @@ export class BalladTouchEngine {
 
     const bedGain = ctx.createGain();
     bedGain.gain.setValueAtTime(0.0001, t0);
-    bedGain.gain.linearRampToValueAtTime(0.11, t0 + 1.1);
-    bedGain.gain.setValueAtTime(0.095, t0 + 3.5);
+    bedGain.gain.linearRampToValueAtTime(0.24, t0 + 1.0);
+    bedGain.gain.setValueAtTime(0.21, t0 + 3.5);
     bedGain.gain.exponentialRampToValueAtTime(0.0001, t0 + totalDur);
 
     bedSrc.connect(bedFilter);
@@ -639,20 +639,20 @@ export class BalladTouchEngine {
     };
 
     // 초반 (0.0 ~ 0.75s): 첫 관객들의 조심스러운 박수 시작
-    for (let i = 0; i < 10; i += 1) {
-      const off = (i / 10) * 0.72 + Math.random() * 0.07;
-      scheduleClap(off, 0.05 + Math.random() * 0.055);
+    for (let i = 0; i < 12; i += 1) {
+      const off = (i / 12) * 0.72 + Math.random() * 0.07;
+      scheduleClap(off, 0.095 + Math.random() * 0.1);
     }
     // 본 박수 (0.65 ~ 3.7s): 객석 전체로 번지는 따뜻한 박수
-    for (let i = 0; i < 68; i += 1) {
+    for (let i = 0; i < 82; i += 1) {
       const off = 0.65 + Math.random() * 3.05;
-      scheduleClap(off, 0.055 + Math.random() * 0.075);
+      scheduleClap(off, 0.11 + Math.random() * 0.14);
     }
     // 여운 (3.7 ~ 5.5s): 서서히 잦아드는 박수
-    for (let i = 0; i < 18; i += 1) {
-      const u = i / 18;
+    for (let i = 0; i < 20; i += 1) {
+      const u = i / 20;
       const off = 3.7 + u * 1.75 + Math.random() * 0.1;
-      scheduleClap(off, (1 - u * 0.75) * (0.045 + Math.random() * 0.045));
+      scheduleClap(off, (1 - u * 0.75) * (0.085 + Math.random() * 0.085));
     }
 
     this.applauseSources = sources;
