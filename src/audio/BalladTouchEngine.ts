@@ -325,6 +325,12 @@ export class BalladTouchEngine {
     }
   }
 
+  /** 듀오 스테이지에서 반대쪽 터치가 미스/동시터치 대기일 때 잠금을 되돌려 즉시 재입력을 허용 */
+  revertPointerLock(pointerId: number): void {
+    this.activePointers.delete(pointerId);
+    this.lastValidTouchMs = 0;
+  }
+
   /**
    * 단일 터치 잠금 판정:
    * 화면에 손이 하나라도 닿아 있으면 추가 손가락·양손·떨림 바운스를 전부 무시하고,
@@ -656,6 +662,39 @@ export class BalladTouchEngine {
     }
 
     this.applauseSources = sources;
+  }
+
+  /** 듀오 스테이지에서 반대쪽을 눌렀을 때 울리는 부드럽고 짧은 우드 톤 안내음 (놀라지 않는 저음 '톡') */
+  playSoftMissCue(): void {
+    if (!this.ctx || !this.limiter) return;
+    if (this.ctx.state === "suspended") {
+      void this.ctx.resume();
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(145, now + 0.085);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+    osc.connect(gain);
+    gain.connect(this.limiter);
+    osc.start(now);
+    osc.stop(now + 0.12);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // noop
+      }
+    };
   }
 
   /** 재생 중인 박수 소리를 부드럽게 페이드아웃 정지 */

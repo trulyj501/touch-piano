@@ -559,6 +559,15 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const [edgeSafeZonePx, setEdgeSafeZonePx] = useState(32);
   const [smartRhythmEnabled, setSmartRhythmEnabled] = useState(true);
   const isRhythmicSongRef = useRef(false);
+  const duoSidesRef = useRef<Array<"left" | "right">>([]);
+  duoSidesRef.current = useMemo(
+    () =>
+      payload.steps.map((s) => {
+        const uniqueCount = new Set(s.anchor.notes.map((n) => n.midi)).size;
+        return uniqueCount >= 2 ? "left" : "right";
+      }),
+    [payload],
+  );
 
   // Finale / Completion state
   const [isCompleted, setIsCompleted] = useState(false);
@@ -569,6 +578,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   });
   const finaleTimerRef = useRef<number | null>(null);
   const playStartedAtRef = useRef<number | null>(null);
+  const duoChordGraceTimerRef = useRef<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<BalladTouchEngine | null>(null);
@@ -652,7 +662,18 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       alpha: number;
       rgb: [number, number, number];
     }>,
+    duoSides: [] as Array<"left" | "right">,
     duoFocus: -1,
+    duoLeftAmt: 1,
+    duoRightAmt: 0,
+    duoStarX: 0.25,
+    duoStarY: 0.54,
+    duoStarAppear: 1,
+    duoStarScale: 1,
+    duoStarRot: 0,
+    duoTrail: [] as Array<{ x: number; y: number; size: number; alpha: number; rgb: string }>,
+    duoFades: [] as Array<{ x: number; y: number; dia: number; alpha: number; spriteIdx: number }>,
+    duoMissFx: [] as Array<{ x: number; y: number; ageMs: number; durMs: number }>,
     duoLeftFlash: 0,
     duoRightFlash: 0,
     duoGuidePulse: 0,
@@ -733,7 +754,18 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     st.pipeCamPos = 0;
     st.pipeGlideActive = false;
     st.pipeHitRipples = [];
+    st.duoSides = [];
     st.duoFocus = -1;
+    st.duoLeftAmt = 1;
+    st.duoRightAmt = 0;
+    st.duoStarX = 0.25;
+    st.duoStarY = 0.54;
+    st.duoStarAppear = 1;
+    st.duoStarScale = 1;
+    st.duoStarRot = 0;
+    st.duoTrail = [];
+    st.duoFades = [];
+    st.duoMissFx = [];
     st.duoLeftFlash = 0;
     st.duoRightFlash = 0;
     st.duoGuidePulse = 0;
@@ -938,10 +970,10 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           : noteCount === 2
             ? [PARLIAMENT_RECITAL_PALETTE[4], PARLIAMENT_RECITAL_PALETTE[1]]
             : [
-                PARLIAMENT_RECITAL_PALETTE[4],
-                PARLIAMENT_RECITAL_PALETTE[2],
-                PARLIAMENT_RECITAL_PALETTE[0],
-              ];
+              PARLIAMENT_RECITAL_PALETTE[4],
+              PARLIAMENT_RECITAL_PALETTE[2],
+              PARLIAMENT_RECITAL_PALETTE[0],
+            ];
 
       const normHigh = Math.max(0, Math.min(1, 1 - (highMidi - scaledMinPitch) / pitchSpan));
       const normLow = Math.max(0, Math.min(1, 1 - (lowMidi - scaledMinPitch) / pitchSpan));
@@ -977,6 +1009,18 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     }
     st.pipeStepPositions = pipeStepPositions;
     st.pipeBars = pipeBars;
+
+    // Duo Stage assignment: chords (2+ unique anchor notes) -> Left, single notes -> Right (strictly one side per step)
+    const duoSides: Array<"left" | "right"> = steps.map((s) => {
+      const uniqueCount = new Set(s.anchor.notes.map((n) => n.midi)).size;
+      return uniqueCount >= 2 ? "left" : "right";
+    });
+    st.duoSides = duoSides;
+    st.duoFocus = duoSides[0] === "right" ? 1 : -1;
+    st.duoLeftAmt = duoSides[0] === "right" ? 0 : 1;
+    st.duoRightAmt = duoSides[0] === "right" ? 1 : 0;
+    st.duoStarX = duoSides[0] === "right" ? 0.75 : 0.25;
+    st.duoStarY = 0.54;
 
     // Build compact Mini-Score / Finale Panorama tapestry dots (0..1 normalized X & Y)
     const maxWorldC = Math.max(0.001, bunchPositions[bunchPositions.length - 1] ?? 1);
@@ -1152,63 +1196,26 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           }
         }
 
-        // Duo Stage ("듀오 스테이지") soft-guidance visual response
+        // Duo Stage ("듀오 스테이지"): Concert Hall orbs handle their own play/decay; just reset miss pulse
         {
-          const expectedSide: "left" | "right" = index % 2 === 0 ? "left" : "right";
+          const expectedSide: "left" | "right" =
+            duoSidesRef.current[index] ?? "right";
           const tap = st.duoLastTap;
           st.duoLastTap = null;
           const actualSide: "left" | "right" = tap ? tap.side : expectedSide;
           const isGuidedHit = actualSide === expectedSide;
-          const stageCy = hNow * 0.54;
-          const defaultX = actualSide === "left" ? wNow * 0.25 : wNow * 0.75;
-          const fx = tap ? tap.x : defaultX;
-          const fy = tap ? tap.y : stageCy;
-          const sideRgb = actualSide === "left" ? "102, 208, 228" : "242, 208, 128";
 
           if (isGuidedHit) {
             if (actualSide === "left") st.duoLeftFlash = 1;
             else st.duoRightFlash = 1;
             st.duoGuidePulse = 0;
-            st.duoRipples.push({
-              x: fx,
-              y: fy,
-              r: 16,
-              maxR: Math.min(wNow, hNow) * 0.42,
-              alpha: 0.88,
-              rgb: sideRgb,
-              doubleRing: true,
-            });
-            const moteCount = Math.min(14, 8 + step.anchor.notes.length * 2);
-            for (let m = 0; m < moteCount; m += 1) {
-              if (st.duoMotes.length >= 64) st.duoMotes.shift();
-              const ang = Math.random() * Math.PI * 2;
-              const spd = 0.02 + Math.random() * 0.055;
-              st.duoMotes.push({
-                x: fx + Math.cos(ang) * (8 + Math.random() * 24),
-                y: fy + Math.sin(ang) * (8 + Math.random() * 24),
-                vx: Math.cos(ang) * spd,
-                vy: -(0.045 + Math.random() * 0.085),
-                size: 2.2 + Math.random() * 3.4,
-                alpha: 0.78 + Math.random() * 0.22,
-                rgb: sideRgb,
-              });
-            }
+            st.duoStarAppear = 0;
           } else {
-            // Soft guidance: music continues gently, subtle ripple on tapped side + gentle shimmer nudge on next expected side
-            if (actualSide === "left") st.duoLeftFlash = Math.max(st.duoLeftFlash, 0.35);
-            else st.duoRightFlash = Math.max(st.duoRightFlash, 0.35);
             st.duoGuidePulse = 1;
-            st.duoRipples.push({
-              x: fx,
-              y: fy,
-              r: 12,
-              maxR: Math.min(wNow, hNow) * 0.22,
-              alpha: 0.42,
-              rgb: "184, 206, 214",
-              doubleRing: false,
-            });
           }
-          if (st.duoRipples.length > 10) st.duoRipples.shift();
+          st.duoRipples = [];
+          st.duoMotes = [];
+          st.duoFades = [];
         }
         if (
           !isAutoPlayingRef.current &&
@@ -1434,6 +1441,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     return () => {
       stopAutoPlay();
       if (finaleTimerRef.current !== null) window.clearTimeout(finaleTimerRef.current);
+      if (duoChordGraceTimerRef.current !== null) window.clearTimeout(duoChordGraceTimerRef.current);
       engineRef.current?.stopAll(80);
     };
   }, []);
@@ -1824,52 +1832,34 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           ctx.restore();
         }
       } else if (isDuoTheme) {
-        // --- DUO STAGE ("듀오 스테이지"): Left (Sapphire-Teal) <-> Right (Champagne-Gold) Bilateral Concert Stage ---
+        // --- DUO STAGE BACKDROP: Same Serene Concert-Hall Night Sky + Subtle Flowing Starlight Wash ---
         const nextExpectedSide: "left" | "right" =
-          st.nextTargetBunchIndex % 2 === 0 ? "left" : "right";
-        const targetFocus = st.isCompleted ? 0 : nextExpectedSide === "left" ? -1 : 1;
-        st.duoFocus += (targetFocus - st.duoFocus) * (1 - Math.exp(-dt * 0.009));
-        st.duoLeftFlash *= Math.pow(0.92, dt * 0.0625);
-        st.duoRightFlash *= Math.pow(0.92, dt * 0.0625);
-        st.duoGuidePulse *= Math.pow(0.94, dt * 0.0625);
+          duoSidesRef.current[st.nextTargetBunchIndex] ?? "right";
+        const targetLeft = st.isCompleted ? 0.5 : nextExpectedSide === "left" ? 1 : 0;
+        const targetRight = st.isCompleted ? 0.5 : nextExpectedSide === "right" ? 1 : 0;
+        const amtLerp = 1 - Math.exp(-dt * 0.0085);
+        st.duoLeftAmt += (targetLeft - st.duoLeftAmt) * amtLerp;
+        st.duoRightAmt += (targetRight - st.duoRightAmt) * amtLerp;
+        st.duoLeftFlash *= Math.pow(0.915, dt * 0.0625);
+        st.duoRightFlash *= Math.pow(0.915, dt * 0.0625);
+        st.duoGuidePulse *= Math.pow(0.935, dt * 0.0625);
 
-        const leftWeight = Math.max(0, Math.min(1, 0.5 - st.duoFocus * 0.5));
-        const rightWeight = Math.max(0, Math.min(1, 0.5 + st.duoFocus * 0.5));
+        if (bgCanvasRef.current) {
+          ctx.drawImage(bgCanvasRef.current, 0, 0, w, h);
+        } else {
+          ctx.fillStyle = "#04080a";
+          ctx.fillRect(0, 0, w, h);
+        }
 
-        // Base deep velvet concert stage
-        ctx.fillStyle = "#04080a";
-        ctx.fillRect(0, 0, w, h);
-
-        const stageCy = h * 0.54;
-        const glowR = Math.max(w * 0.62, h * 0.56);
-
-        // Left ambient sapphire-teal spotlight
-        const leftAlpha = 0.06 + leftWeight * 0.22 + st.duoLeftFlash * 0.16;
-        const leftGrad = ctx.createRadialGradient(w * 0.25, stageCy, 12, w * 0.25, stageCy, glowR);
-        leftGrad.addColorStop(0, `rgba(56, 168, 198, ${leftAlpha.toFixed(3)})`);
-        leftGrad.addColorStop(0.5, `rgba(22, 86, 114, ${(leftAlpha * 0.45).toFixed(3)})`);
-        leftGrad.addColorStop(1, "rgba(4, 8, 10, 0)");
-        ctx.fillStyle = leftGrad;
-        ctx.fillRect(0, 0, w, h);
-
-        // Right ambient champagne-gold spotlight
-        const rightAlpha = 0.06 + rightWeight * 0.22 + st.duoRightFlash * 0.16;
-        const rightGrad = ctx.createRadialGradient(w * 0.75, stageCy, 12, w * 0.75, stageCy, glowR);
-        rightGrad.addColorStop(0, `rgba(228, 192, 104, ${rightAlpha.toFixed(3)})`);
-        rightGrad.addColorStop(0.5, `rgba(148, 112, 46, ${(rightAlpha * 0.42).toFixed(3)})`);
-        rightGrad.addColorStop(1, "rgba(4, 8, 10, 0)");
-        ctx.fillStyle = rightGrad;
-        ctx.fillRect(0, 0, w, h);
-
-        // Subtle champagne-gold center stage hairline divider
+        // Whisper-quiet center stage hairline so Left/Right halves feel subtly framed
         if (!st.isCompleted) {
-          const divTop = w < 640 ? 156 : 120;
-          const divBot = h - 88;
+          const divTop = w < 640 ? 128 : 92;
+          const divBot = h - 84;
           const divGrad = ctx.createLinearGradient(w * 0.5, divTop, w * 0.5, divBot);
           divGrad.addColorStop(0, "rgba(216, 192, 138, 0)");
-          divGrad.addColorStop(0.18, "rgba(216, 192, 138, 0.22)");
-          divGrad.addColorStop(0.5, "rgba(232, 210, 154, 0.30)");
-          divGrad.addColorStop(0.82, "rgba(216, 192, 138, 0.22)");
+          divGrad.addColorStop(0.25, "rgba(216, 192, 138, 0.10)");
+          divGrad.addColorStop(0.5, "rgba(216, 192, 138, 0.14)");
+          divGrad.addColorStop(0.75, "rgba(216, 192, 138, 0.10)");
           divGrad.addColorStop(1, "rgba(216, 192, 138, 0)");
           ctx.fillStyle = divGrad;
           ctx.fillRect(w * 0.5 - 0.5, divTop, 1, Math.max(40, divBot - divTop));
@@ -2291,112 +2281,141 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           }
         }
       } else if (isDuoTheme) {
-        // --- DUO STAGE FOREGROUND: Breathing Left/Right Target Auras, Soft-Guidance Ripples & Motes ---
-        const stageCy = h * 0.54;
-        const leftCx = w * 0.25;
-        const rightCx = w * 0.75;
-        const nextExpectedSide: "left" | "right" =
-          st.nextTargetBunchIndex % 2 === 0 ? "left" : "right";
-        const breath = 0.5 + 0.5 * Math.sin(now * 0.0034);
-        const baseRingR = Math.max(36, Math.min(w * 0.16, h * 0.095, 76));
+        // --- DUO STAGE: Exact Concert Hall ("연주장") Orbs & Decay Particles placed Left (Chord) / Right (Single) ---
+        const loSprites = bokehLoSpritesRef.current!;
+        const hiSprites = bokehHiSpritesRef.current!;
+        for (const b of bgBokehRef.current) {
+          const sprite = b.blurHi ? hiSprites[b.tintIndex] : loSprites[b.tintIndex];
+          const d = b.radius * 2;
+          ctx.globalAlpha = 0.85;
+          ctx.drawImage(sprite, b.x - b.radius, b.y - b.radius, d, d);
+        }
 
-        const drawSideAura = (
-          cx: number,
-          isActive: boolean,
-          flash: number,
-          rgb: string,
-          label: string,
-        ) => {
-          const nudge = isActive ? st.duoGuidePulse * 0.35 : 0;
-          const ringR =
-            baseRingR * (isActive ? 1.0 + breath * 0.1 + flash * 0.16 + nudge * 0.18 : 0.78 + flash * 0.1);
-          const alpha = isActive
-            ? Math.min(1, 0.62 + breath * 0.22 + flash * 0.25 + nudge)
-            : 0.16 + flash * 0.28;
+        const noteSprites = noteSpritesRef.current!;
+        st.duoStarAppear += (1 - st.duoStarAppear) * (1 - Math.exp(-dt * 0.018));
+        const appearEase = Math.max(0, Math.min(1, st.duoStarAppear));
 
-          // Soft inner halo
-          const haloGrad = ctx.createRadialGradient(cx, stageCy, 0, cx, stageCy, ringR * 1.9);
-          haloGrad.addColorStop(0, `rgba(${rgb}, ${(alpha * (isActive ? 0.34 : 0.12)).toFixed(3)})`);
-          haloGrad.addColorStop(0.55, `rgba(${rgb}, ${(alpha * (isActive ? 0.12 : 0.04)).toFixed(3)})`);
-          haloGrad.addColorStop(1, `rgba(${rgb}, 0)`);
-          ctx.fillStyle = haloGrad;
-          ctx.beginPath();
-          ctx.arc(cx, stageCy, ringR * 1.9, 0, Math.PI * 2);
-          ctx.fill();
+        // 1) Exact Concert Hall DecayParticleManager
+        const pDecay = Math.pow(0.96, 0.0625 * dt);
+        for (let i = st.particles.length - 1; i >= 0; i--) {
+          const p = st.particles[i];
+          const vx = 0.08 * dt * Math.cos(2 * Math.PI * perlin.get(0.01 * p.x, 0.01 * p.y, p.perlinZ));
+          const vy = 0.09 * dt * Math.sin(2 * Math.PI * perlin.get(0.005 * p.x, 0.005 * p.y, p.perlinZ));
+          p.x += vx;
+          p.y += vy;
+          p.perlinZ = p.perlinZ + 0.01 > 1 ? 0 : p.perlinZ + 0.01;
+          p.scale *= pDecay;
+          p.alpha *= pDecay;
 
-          // Outer breathing ring
-          ctx.strokeStyle = `rgba(${rgb}, ${(alpha * (isActive ? 0.86 : 0.45)).toFixed(3)})`;
-          ctx.lineWidth = isActive ? 2.2 : 1.1;
-          ctx.beginPath();
-          ctx.arc(cx, stageCy, ringR, 0, Math.PI * 2);
-          ctx.stroke();
+          if (p.alpha < 0.01 || p.x < -p.scale || p.x > w + p.scale) {
+            st.particles.splice(i, 1);
+            continue;
+          }
+          ctx.globalAlpha = p.alpha * 0.85;
+          ctx.drawImage(
+            noteSprites[p.tintIndex],
+            p.x - p.scale * 0.5,
+            p.y - p.scale * 0.5,
+            p.scale,
+            p.scale,
+          );
+        }
 
-          // Subtle inner core orb when active
-          if (isActive) {
-            const coreR = Math.max(6, ringR * (0.18 + breath * 0.05));
-            ctx.fillStyle = `rgba(255, 250, 236, ${(0.55 + breath * 0.35).toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(cx, stageCy, coreR, 0, Math.PI * 2);
-            ctx.fill();
+        // 2) Exact Concert Hall ConductorNoteVis: current unplayed step + fading played steps
+        const bubbleDecay = Math.pow(0.9, 0.0625 * dt);
+        const playedScaleDecay = Math.pow(0.9, 0.0625 * dt);
+        const playedAlphaDecay = Math.pow(0.95, 0.0625 * dt);
+        const nudgeWiggleX =
+          st.duoGuidePulse > 0.02 ? Math.sin(now * 0.045) * st.duoGuidePulse * 9 : 0;
+
+        for (const nv of st.notes) {
+          if (nv.isFollower || nv.alpha < 0.01) continue;
+          const isCurrentTarget = !nv.isPlayed && nv.bunchIndex === st.nextTargetBunchIndex;
+          if (!nv.isPlayed && !isCurrentTarget) continue;
+
+          if (nv.isPlayed) {
+            nv.scaleMul *= playedScaleDecay;
+            nv.alpha *= playedAlphaDecay;
+            const pyWorld = nv.curY * h;
+            const dy = 0.09 * dt * Math.sin(2 * Math.PI * perlin.get(0.001 * (nv.bunchIndex * 40), 0.001 * pyWorld, 0));
+            nv.curY += dy / Math.max(400, h);
+          } else if (nv.bubbleScale > 0.001) {
+            nv.bubbleScale *= bubbleDecay;
           }
 
-          // Refined recital serif label ("왼손" / "오른손")
+          const side: "left" | "right" =
+            duoSidesRef.current[nv.bunchIndex] ?? "right";
+          const sx = (side === "left" ? 0.25 : 0.75) * w + (isCurrentTarget ? nudgeWiggleX : 0);
+          const sy = nv.curY * h;
+
+          const baseDiameter = 0.003125 * h * 0.5 * nv.sizeMul * 72;
+          const diameter =
+            baseDiameter *
+            (nv.isPlayed
+              ? nv.scaleMul
+              : (1 + nv.bubbleScale + st.duoGuidePulse * 0.22) * (0.82 + appearEase * 0.18));
+
+          if (nv.isPlayed && nv.emitParticlesAllowed && nv.alpha > 0.03) {
+            if (Math.random() > Math.min(1, st.particles.length / 50)) {
+              st.particles.push({
+                x: sx,
+                y: sy,
+                scale: diameter * 0.9,
+                alpha: 1,
+                tintIndex: nv.tintIndex,
+                perlinZ: 0.1 * Math.random() + 0.3,
+              });
+            }
+          }
+
+          ctx.globalAlpha = nv.isPlayed ? nv.alpha : nv.alpha * appearEase;
+          ctx.drawImage(
+            noteSprites[nv.tintIndex],
+            sx - diameter * 0.5,
+            sy - diameter * 0.5,
+            diameter,
+            diameter,
+          );
+        }
+
+        // Wrong-side gentle miss cue (soft warm-coral fading cross at tapped spot)
+        for (let i = st.duoMissFx.length - 1; i >= 0; i -= 1) {
+          const mf = st.duoMissFx[i];
+          mf.ageMs += dt;
+          if (mf.ageMs >= mf.durMs) {
+            st.duoMissFx.splice(i, 1);
+            continue;
+          }
+          const u = mf.ageMs / mf.durMs;
+          const alpha = Math.sin((1 - u) * Math.PI * 0.5) * 0.75;
+          const shakeX = Math.sin(u * Math.PI * 5) * (1 - u) * 5;
+          const arm = 11 + u * 4;
+          const mx = mf.x + shakeX;
+          const my = mf.y;
+
           ctx.save();
           ctx.globalCompositeOperation = "source-over";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.font = `400 ${w < 640 ? 13 : 15}px "Cormorant Garamond", "Gowun Batang", Georgia, serif`;
-          ctx.fillStyle = `rgba(${rgb}, ${(isActive ? 0.88 : 0.32).toFixed(3)})`;
-          ctx.fillText(label, cx, stageCy + ringR + 24);
-          ctx.restore();
-        };
-
-        if (!st.isCompleted) {
-          drawSideAura(leftCx, nextExpectedSide === "left", st.duoLeftFlash, "102, 208, 228", "왼손");
-          drawSideAura(rightCx, nextExpectedSide === "right", st.duoRightFlash, "242, 208, 128", "오른손");
-        }
-
-        // Expanding touch ripples
-        for (let i = st.duoRipples.length - 1; i >= 0; i -= 1) {
-          const rp = st.duoRipples[i];
-          rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-dt * 0.0065));
-          rp.alpha *= Math.pow(0.935, dt * 0.0625);
-          if (rp.alpha < 0.015) {
-            st.duoRipples.splice(i, 1);
-            continue;
-          }
-          ctx.strokeStyle = `rgba(${rp.rgb}, ${rp.alpha.toFixed(3)})`;
-          ctx.lineWidth = rp.doubleRing ? 2 : 1.2;
+          const mg = ctx.createRadialGradient(mx, my, 0, mx, my, 36);
+          mg.addColorStop(0, `rgba(244, 114, 128, ${(alpha * 0.35).toFixed(3)})`);
+          mg.addColorStop(1, "rgba(244, 114, 128, 0)");
+          ctx.fillStyle = mg;
           ctx.beginPath();
-          ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
-          ctx.stroke();
-
-          if (rp.doubleRing && rp.r > 24) {
-            ctx.strokeStyle = `rgba(255, 248, 228, ${(rp.alpha * 0.45).toFixed(3)})`;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.arc(rp.x, rp.y, rp.r * 0.68, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-        }
-
-        // Rising luminous motes on guided hits
-        for (let i = st.duoMotes.length - 1; i >= 0; i -= 1) {
-          const m = st.duoMotes[i];
-          m.x += m.vx * dt;
-          m.y += m.vy * dt;
-          m.alpha *= Math.pow(0.955, dt * 0.0625);
-          if (m.alpha < 0.015) {
-            st.duoMotes.splice(i, 1);
-            continue;
-          }
-          ctx.fillStyle = `rgba(${m.rgb}, ${m.alpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
+          ctx.arc(mx, my, 36, 0, Math.PI * 2);
           ctx.fill();
+
+          ctx.strokeStyle = `rgba(251, 146, 158, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 2.2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(mx - arm, my - arm);
+          ctx.lineTo(mx + arm, my + arm);
+          ctx.moveTo(mx + arm, my - arm);
+          ctx.lineTo(mx - arm, my + arm);
+          ctx.stroke();
+          ctx.restore();
         }
 
-        // Bottom Duo Mini-Score (colored by Left sapphire-teal / Right champagne-gold)
+        // 3) Exact Concert Hall Mini-Score Progress (bottom -> rises into Finale Tapestry at 100%)
         if (st.miniDots.length > 0) {
           const marginX = w * (0.14 - finaleExpand * 0.03);
           const scoreW = w - marginX * 2;
@@ -2411,18 +2430,22 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             const dx = marginX + d.normX * scoreW;
             const dy = curTop + d.normY * curH;
             const r = d.radius * dotScale;
-            const isLeftNote = d.bunchIndex % 2 === 0;
 
             if (played) {
+              const [cr, cg, cb] = PARLIAMENT_NOTES[d.tintIndex];
               const shimmer =
                 finaleExpand > 0.1
-                  ? 0.6 + 0.18 * Math.sin(now * 0.0016 + d.normX * 7)
-                  : 0.88;
+                  ? 0.56 + 0.18 * Math.sin(now * 0.0016 + d.normX * 7)
+                  : 0.85;
               ctx.globalAlpha = shimmer;
-              ctx.fillStyle = isLeftNote ? "rgb(112, 214, 232)" : "rgb(242, 210, 134)";
+              const mix = finaleExpand * 0.42;
+              const rr = Math.round(Math.min(238, cr + 28) * (1 - mix) + 224 * mix);
+              const gg = Math.round(Math.min(232, cg + 32) * (1 - mix) + 200 * mix);
+              const bb = Math.round(Math.min(212, cb + 24) * (1 - mix) + 144 * mix);
+              ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
             } else {
               ctx.globalAlpha = 0.24 * (1 - finaleExpand);
-              ctx.fillStyle = isLeftNote ? "rgb(64, 140, 162)" : "rgb(172, 146, 86)";
+              ctx.fillStyle = "rgb(75, 135, 152)";
             }
             ctx.beginPath();
             ctx.arc(dx, dy, r, 0, Math.PI * 2);
@@ -2763,16 +2786,77 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     const verdict = engine.evaluatePointerDown(e);
     if (!verdict.accepted) return;
 
-    const tappedSide: "left" | "right" = e.clientX < window.innerWidth * 0.5 ? "left" : "right";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const posSide: "left" | "right" = e.clientX - rect.left < rect.width * 0.5 ? "left" : "right";
+    const expectedDuoSide: "left" | "right" =
+      duoSidesRef.current[perfRef.current.nextTargetBunchIndex] ?? "right";
+
+    // Support both screen-half position AND mouse left/right buttons seamlessly:
+    // - Mouse right-click (button === 2) is always "right"
+    // - Mouse left-click (button === 0) counts as "left" when target is left (even if cursor is on the right half),
+    //   and follows screen position when target is right (so clicking right half with left-click also works!)
+    const tappedSide: "left" | "right" =
+      e.pointerType === "mouse"
+        ? e.button === 2
+          ? "right"
+          : expectedDuoSide === "left"
+            ? "left"
+            : posSide
+        : posSide;
     perfRef.current.duoLastTap = { side: tappedSide, x: e.clientX, y: e.clientY };
 
     let playScale = verdict.dynamicScale;
     if (visualThemeRef.current === "duo") {
       const expectedSide: "left" | "right" =
-        perfRef.current.nextTargetBunchIndex % 2 === 0 ? "left" : "right";
-      if (tappedSide === expectedSide) {
-        playScale = Math.min(1.2, playScale * 1.06);
+        duoSidesRef.current[perfRef.current.nextTargetBunchIndex] ?? "right";
+
+      const triggerDuoMiss = (mx: number, my: number) => {
+        const st = perfRef.current;
+        st.duoLastTap = null;
+        st.duoGuidePulse = 1;
+        st.duoMissFx.push({ x: mx, y: my, ageMs: 0, durMs: 420 });
+        if (st.duoMissFx.length > 6) st.duoMissFx.shift();
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          navigator.vibrate([18, 35, 18]);
+        }
+        if (audioReady) {
+          engineRef.current?.playSoftMissCue();
+        } else {
+          void ensureAudioReady().then(() => {
+            engineRef.current?.playSoftMissCue();
+          });
+        }
+      };
+
+      // If left lands while waiting on a right-first simultaneous chord tap, cancel the miss timer & play!
+      if (tappedSide === "left" && duoChordGraceTimerRef.current !== null) {
+        window.clearTimeout(duoChordGraceTimerRef.current);
+        duoChordGraceTimerRef.current = null;
       }
+
+      if (tappedSide !== expectedSide) {
+        // Release single-touch lock so a simultaneous other-hand touch or immediate correction isn't blocked
+        engine.revertPointerLock(e.pointerId);
+
+        if (expectedSide === "left" && tappedSide === "right") {
+          // On a Left (chord) step, allow simultaneous Left+Right even if Right touches up to 85ms earlier;
+          // if no Left touch arrives within 85ms, treat as Right-only miss.
+          if (duoChordGraceTimerRef.current !== null) {
+            window.clearTimeout(duoChordGraceTimerRef.current);
+          }
+          const missX = e.clientX;
+          const missY = e.clientY;
+          duoChordGraceTimerRef.current = window.setTimeout(() => {
+            duoChordGraceTimerRef.current = null;
+            triggerDuoMiss(missX, missY);
+          }, 85);
+          return;
+        }
+
+        triggerDuoMiss(e.clientX, e.clientY);
+        return;
+      }
+      playScale = Math.min(1.2, playScale * 1.06);
     }
 
     if (audioReady) {
@@ -2898,6 +2982,11 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       onPointerDown={handleStagePointerDown}
       onPointerUp={handleStagePointerUp}
       onPointerCancel={handleStagePointerUp}
+      onContextMenu={(e) => {
+        if (visualTheme === "duo" && !(e.target as HTMLElement).closest("[data-hud='true']")) {
+          e.preventDefault();
+        }
+      }}
       style={{ touchAction: "none" }}
       className="relative h-[100dvh] w-screen overflow-hidden bg-[#04080a] text-slate-100 select-none"
     >
@@ -2906,9 +2995,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       {/* Minimal Floating Top Bar (mobile 2-row compact, desktop single-row, zero text wrap) */}
       <header
         data-hud="true"
-        className={`fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] transition-opacity duration-700 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5 sm:py-3.5 lg:flex-nowrap ${
-          isCompleted ? "opacity-35 hover:opacity-100" : "opacity-100"
-        }`}
+        className={`fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] transition-opacity duration-700 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5 sm:py-3.5 lg:flex-nowrap ${isCompleted ? "opacity-35 hover:opacity-100" : "opacity-100"
+          }`}
       >
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
           <select
@@ -2985,15 +3073,14 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                       : "concert",
               );
             }}
-            className={`inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:px-3 sm:text-xs ${
-              visualTheme === "pipes"
+            className={`inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:px-3 sm:text-xs ${visualTheme === "pipes"
                 ? "border border-[#e4c88b]/60 bg-[#e4c88b]/20 text-[#f8eed6]"
                 : visualTheme === "vinyl"
                   ? "border border-[#d8c08a]/60 bg-[#d8c08a]/25 text-[#f7ecd2]"
                   : visualTheme === "duo"
                     ? "border border-[#d8c08a]/55 bg-[#0c2632]/80 text-[#f7ecd2]"
                     : "border border-cyan-300/45 bg-cyan-400/15 text-cyan-50 hover:bg-cyan-400/25"
-            }`}
+              }`}
             title="연주장 → 리사이틀 바 → 턴테이블 → 듀오 스테이지"
           >
             {visualTheme === "pipes" ? (
@@ -3024,22 +3111,20 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             <button
               type="button"
               onClick={() => setSoundMode("piano")}
-              className={`min-h-[30px] whitespace-nowrap rounded-full px-1.5 py-1 font-medium transition sm:min-h-0 sm:px-2.5 ${
-                soundMode === "piano"
+              className={`min-h-[30px] whitespace-nowrap rounded-full px-1.5 py-1 font-medium transition sm:min-h-0 sm:px-2.5 ${soundMode === "piano"
                   ? "bg-cyan-200/20 text-white"
                   : "text-cyan-100/65 hover:text-white"
-              }`}
+                }`}
             >
               🎹 피아노
             </button>
             <button
               type="button"
               onClick={() => setSoundMode("guitar")}
-              className={`min-h-[30px] whitespace-nowrap rounded-full px-1.5 py-1 font-medium transition sm:min-h-0 sm:px-2.5 ${
-                soundMode === "guitar"
+              className={`min-h-[30px] whitespace-nowrap rounded-full px-1.5 py-1 font-medium transition sm:min-h-0 sm:px-2.5 ${soundMode === "guitar"
                   ? "bg-[#e4c88b]/25 text-[#faf0d7]"
                   : "text-cyan-100/65 hover:text-white"
-              }`}
+                }`}
             >
               🎸 <span className="hidden sm:inline">클래식 </span>기타{instrumentLoading && soundMode === "guitar" ? "…" : ""}
             </button>
@@ -3048,11 +3133,10 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           <button
             type="button"
             onClick={handleToggleRecord}
-            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:gap-1.5 sm:px-3.5 sm:text-xs ${
-              isRecording
+            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:gap-1.5 sm:px-3.5 sm:text-xs ${isRecording
                 ? "border border-rose-400/60 bg-rose-500/85 text-white shadow-[0_0_18px_rgba(244,63,94,0.35)]"
                 : "border border-cyan-400/20 bg-[#041822]/75 text-cyan-50 hover:bg-[#082c3d]"
-            }`}
+              }`}
             title="내 연주 화면과 피아노 소리를 영상으로 녹화"
           >
             {isRecording ? (
@@ -3086,11 +3170,10 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           <button
             type="button"
             onClick={handleToggleAutoPlay}
-            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:gap-1.5 sm:px-3.5 sm:text-xs ${
-              isAutoPlaying
+            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:gap-1.5 sm:px-3.5 sm:text-xs ${isAutoPlaying
                 ? "bg-lime-300 text-slate-950"
                 : "border border-cyan-400/20 bg-[#041822]/75 text-cyan-50 hover:bg-[#082c3d]"
-            }`}
+              }`}
           >
             {isAutoPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             {isAutoPlaying ? (
@@ -3143,26 +3226,24 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         <div className="pointer-events-none fixed inset-x-0 top-[116px] z-10 flex flex-col items-center px-4 text-center transition-all duration-700 sm:top-16">
           <div className="flex items-center gap-3.5">
             <span
-              className={`h-px w-8 bg-gradient-to-r from-transparent transition-colors duration-700 ${
-                currentStepIdx === 0
+              className={`h-px w-8 bg-gradient-to-r from-transparent transition-colors duration-700 ${currentStepIdx === 0
                   ? "to-[#d8c08a]/45"
                   : tempoZone === "fast"
                     ? "to-amber-300/60"
                     : tempoZone === "slow"
                       ? "to-indigo-300/55"
                       : "to-cyan-200/40"
-              }`}
+                }`}
             />
             <span
-              className={`font-recital text-xs italic tracking-[0.26em] transition-colors duration-700 sm:text-sm ${
-                currentStepIdx === 0
+              className={`font-recital text-xs italic tracking-[0.26em] transition-colors duration-700 sm:text-sm ${currentStepIdx === 0
                   ? "text-[#d8c08a]/80"
                   : tempoZone === "fast"
                     ? "text-amber-200/90"
                     : tempoZone === "slow"
                       ? "text-indigo-200/85"
                       : "text-cyan-100/70"
-              }`}
+                }`}
             >
               {currentStepIdx === 0
                 ? "Prelude"
@@ -3173,27 +3254,25 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                     : "Moderato"}
             </span>
             <span
-              className={`h-px w-8 bg-gradient-to-l from-transparent transition-colors duration-700 ${
-                currentStepIdx === 0
+              className={`h-px w-8 bg-gradient-to-l from-transparent transition-colors duration-700 ${currentStepIdx === 0
                   ? "to-[#d8c08a]/45"
                   : tempoZone === "fast"
                     ? "to-amber-300/60"
                     : tempoZone === "slow"
                       ? "to-indigo-300/55"
                       : "to-cyan-200/40"
-              }`}
+                }`}
             />
           </div>
           <p
-            className={`font-recital mt-1 text-sm tracking-wide transition-colors duration-700 sm:text-[15px] ${
-              currentStepIdx === 0
+            className={`font-recital mt-1 text-sm tracking-wide transition-colors duration-700 sm:text-[15px] ${currentStepIdx === 0
                 ? "text-[#e8dec8]/78"
                 : tempoZone === "fast"
                   ? "text-[#f5dbb0]/92"
                   : tempoZone === "slow"
                     ? "text-[#cedaf6]/88"
                     : "text-[#d8eaee]/75"
-            }`}
+              }`}
           >
             {currentStepIdx === 0 ? (
               <>
@@ -3271,11 +3350,10 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
               <button
                 type="button"
                 onClick={() => setSmartRhythmEnabled((v) => !v)}
-                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                  smartRhythmEnabled
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${smartRhythmEnabled
                     ? "bg-[#d8c08a] text-[#090e12]"
                     : "border border-cyan-400/30 text-cyan-200/70"
-                }`}
+                  }`}
               >
                 {smartRhythmEnabled ? "켜짐" : "꺼짐"}
               </button>
