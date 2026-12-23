@@ -407,7 +407,10 @@ function createCircleSprite(
   return c;
 }
 
-/** Exact port of App.prototype.generateBg(theme) with horizontal bands, 2 ellipses, blur, and ±3 noise */
+/**
+ * Cross-browser smooth Concert Hall background (uses pure radial/linear gradients instead of
+ * ctx.filter blur so iOS Safari never renders hard rectangular edges or unblurred bands).
+ */
 function generateTouchPianistBg(w: number, h: number): HTMLCanvasElement {
   const bgCanvas = document.createElement("canvas");
   bgCanvas.width = Math.max(1, Math.floor(w));
@@ -415,64 +418,53 @@ function generateTouchPianistBg(w: number, h: number): HTMLCanvasElement {
   const ctx = bgCanvas.getContext("2d");
   if (!ctx) return bgCanvas;
 
-  // Draw blurred base onto smaller buffer for fast, ultra-smooth 150px-equivalent box blur
-  const tmp = document.createElement("canvas");
-  tmp.width = bgCanvas.width;
-  tmp.height = bgCanvas.height;
-  const tCtx = tmp.getContext("2d");
-  if (!tCtx) return bgCanvas;
+  // 1) Deep petrol-black base
+  const [br, bg, bb] = PARLIAMENT_BG;
+  const [c0r, c0g, c0b] = PARLIAMENT_NOTES[0];
+  const [c1r, c1g, c1b] = PARLIAMENT_NOTES[1];
+  const [c2r, c2g, c2b] = PARLIAMENT_NOTES[2];
 
-  let yPos = 0;
-  for (let g = 0; g < 5; g++) {
-    const jitter = (0.06 * Math.random() - 0.03) * h;
-    const col = PARLIAMENT_NOTES[g % 2];
-    tCtx.fillStyle = `rgb(${col[0]}, ${col[1]}, ${col[2]})`;
-    const bandH = Math.floor(h / 4 + jitter);
-    tCtx.fillRect(0, yPos, w, bandH);
-    yPos += bandH;
-  }
-
-  const border = 0.05 * w;
-  const c2 = PARLIAMENT_NOTES[2];
-  tCtx.fillStyle = `rgb(${c2[0]}, ${c2[1]}, ${c2[2]})`;
-  for (let g = 0; g < 2; g++) {
-    const cx = border * 1.5 + Math.random() * Math.max(1, w - 3 * border);
-    const cy = border * 1.5 + Math.random() * Math.max(1, h - 3 * border);
-    const rx = (0.15 + Math.random() * 0.25) * h;
-    const ry = (0.15 + Math.random() * 0.25) * h;
-    tCtx.beginPath();
-    tCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    tCtx.fill();
-  }
-
-  tCtx.fillStyle = `rgb(${PARLIAMENT_BG[0]}, ${PARLIAMENT_BG[1]}, ${PARLIAMENT_BG[2]})`;
-  tCtx.fillRect(0, 0, w, border);
-  tCtx.fillRect(0, 0, border, h);
-  tCtx.fillRect(w - border, 0, border, h);
-  tCtx.fillRect(0, h - border, w, border);
-
-  // Heavy smooth blur preserving the dark #04080a outer vignette border
-  ctx.fillStyle = "#04080a";
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+  baseGrad.addColorStop(0, `rgb(${br}, ${bg}, ${bb})`);
+  baseGrad.addColorStop(0.28, `rgb(${Math.round((br + c0r) * 0.5)}, ${Math.round((bg + c0g) * 0.5)}, ${Math.round((bb + c0b) * 0.5)})`);
+  baseGrad.addColorStop(0.55, `rgb(${c0r}, ${c0g}, ${c0b})`);
+  baseGrad.addColorStop(0.82, `rgb(${Math.round((br + c0r) * 0.55)}, ${Math.round((bg + c0g) * 0.55)}, ${Math.round((bb + c0b) * 0.55)})`);
+  baseGrad.addColorStop(1, `rgb(${br}, ${bg}, ${bb})`);
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, w, h);
-  ctx.filter = "blur(90px)";
-  ctx.drawImage(tmp, 0, 0, w, h);
-  ctx.filter = "none";
 
-  // Deepen outer edges to match Touch Pianist's dark petrol-black framing
+  // 2) Soft atmospheric teal/petrol depth clouds (smooth radial falloff, zero hard edges)
+  const minDim = Math.min(w, h);
+  const maxDim = Math.max(w, h);
+  const clouds: Array<{ x: number; y: number; r: number; rgb: [number, number, number]; a: number }> = [
+    { x: w * 0.34, y: h * 0.38, r: maxDim * 0.52, rgb: [c1r, c1g, c1b], a: 0.42 },
+    { x: w * 0.68, y: h * 0.62, r: maxDim * 0.54, rgb: [c2r, c2g, c2b], a: 0.34 },
+    { x: w * 0.5, y: h * 0.5, r: minDim * 0.65, rgb: [c1r, c1g, c1b], a: 0.22 },
+  ];
+  for (const cl of clouds) {
+    const g = ctx.createRadialGradient(cl.x, cl.y, 0, cl.x, cl.y, cl.r);
+    g.addColorStop(0, `rgba(${cl.rgb[0]}, ${cl.rgb[1]}, ${cl.rgb[2]}, ${cl.a})`);
+    g.addColorStop(0.55, `rgba(${cl.rgb[0]}, ${cl.rgb[1]}, ${cl.rgb[2]}, ${(cl.a * 0.35).toFixed(3)})`);
+    g.addColorStop(1, `rgba(${br}, ${bg}, ${bb}, 0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // 3) Smooth outer vignette framing (adapts cleanly to both portrait mobile and landscape desktop)
   const vig = ctx.createRadialGradient(
-    w * 0.46,
-    h * 0.5,
-    Math.min(w, h) * 0.22,
     w * 0.5,
     h * 0.5,
-    Math.max(w, h) * 0.72,
+    minDim * 0.22,
+    w * 0.5,
+    h * 0.5,
+    maxDim * 0.72,
   );
   vig.addColorStop(0, "rgba(4, 8, 10, 0)");
-  vig.addColorStop(1, "rgba(3, 10, 14, 0.78)");
+  vig.addColorStop(1, "rgba(3, 8, 12, 0.76)");
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, w, h);
 
-  // Exact addNoiseToCanvas(bg, 3): ±3 RGB noise per pixel
+  // 4) Subtle ±3 RGB organic grain
   try {
     const img = ctx.getImageData(0, 0, bgCanvas.width, bgCanvas.height);
     const d = img.data;
@@ -2800,22 +2792,22 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       onPointerUp={handleStagePointerUp}
       onPointerCancel={handleStagePointerUp}
       style={{ touchAction: "none" }}
-      className="relative h-screen w-screen overflow-hidden bg-[#04080a] text-slate-100 select-none"
+      className="relative h-[100dvh] w-screen overflow-hidden bg-[#04080a] text-slate-100 select-none"
     >
       <canvas ref={canvasRef} className="fixed inset-0 h-full w-full" />
 
-      {/* Minimal Floating Top Bar (gently dims on 100% Recital Finale so the stage stays serene) */}
+      {/* Minimal Floating Top Bar (mobile 2-row compact, desktop single-row, zero text wrap) */}
       <header
         data-hud="true"
-        className={`fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 transition-opacity duration-700 sm:px-5 lg:flex-nowrap ${
+        className={`fixed inset-x-0 top-0 z-20 flex flex-col gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] transition-opacity duration-700 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5 sm:py-3.5 lg:flex-nowrap ${
           isCompleted ? "opacity-35 hover:opacity-100" : "opacity-100"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
           <select
             value={selectedSongId}
             onChange={(e) => setSelectedSongId(e.target.value)}
-            className="max-w-[200px] truncate rounded-full border border-cyan-400/25 bg-[#041822]/80 px-3.5 py-1.5 text-xs font-medium text-cyan-50 backdrop-blur-md outline-none focus:border-lime-300/60 sm:max-w-[235px] xl:max-w-[300px]"
+            className="w-full min-w-0 truncate rounded-full border border-cyan-400/25 bg-[#041822]/80 px-3 py-1.5 text-xs font-medium text-cyan-50 backdrop-blur-md outline-none focus:border-lime-300/60 sm:w-auto sm:max-w-[235px] sm:px-3.5 xl:max-w-[300px]"
           >
             <optgroup label="기본 연주곡 (클래식)">
               {BUILTIN_SONGS.filter(
@@ -2871,7 +2863,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2">
           <button
             type="button"
             onClick={(e) => {
@@ -2886,7 +2878,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                       : "concert",
               );
             }}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur-md transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:px-3 sm:text-xs ${
               visualTheme === "garden"
                 ? "border border-[#f0d9a0]/65 bg-[#1b2240]/75 text-[#fdf5e2] hover:bg-[#242d52]/85"
                 : visualTheme === "pipes"
@@ -2919,13 +2911,13 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
 
           <div
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-0.5 rounded-full border border-cyan-400/20 bg-[#041822]/75 p-0.5 text-xs backdrop-blur-md"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-cyan-400/20 bg-[#041822]/75 p-0.5 text-[11px] backdrop-blur-md sm:text-xs"
             title="악기 음색 전환 (그랜드 피아노 / 클래식 기타)"
           >
             <button
               type="button"
               onClick={() => setSoundMode("piano")}
-              className={`rounded-full px-2.5 py-1 font-medium transition ${
+              className={`whitespace-nowrap rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 soundMode === "piano"
                   ? "bg-cyan-200/20 text-white"
                   : "text-cyan-100/65 hover:text-white"
@@ -2936,20 +2928,20 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             <button
               type="button"
               onClick={() => setSoundMode("guitar")}
-              className={`rounded-full px-2.5 py-1 font-medium transition ${
+              className={`whitespace-nowrap rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 soundMode === "guitar"
                   ? "bg-[#e4c88b]/25 text-[#faf0d7]"
                   : "text-cyan-100/65 hover:text-white"
               }`}
             >
-              🎸 클래식 기타{instrumentLoading && soundMode === "guitar" ? "…" : ""}
+              🎸 <span className="hidden sm:inline">클래식 </span>기타{instrumentLoading && soundMode === "guitar" ? "…" : ""}
             </button>
           </div>
 
           <button
             type="button"
             onClick={handleToggleRecord}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold backdrop-blur-md transition ${
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:gap-1.5 sm:px-3.5 sm:text-xs ${
               isRecording
                 ? "border border-rose-400/60 bg-rose-500/85 text-white shadow-[0_0_18px_rgba(244,63,94,0.35)]"
                 : "border border-cyan-400/20 bg-[#041822]/75 text-cyan-50 hover:bg-[#082c3d]"
@@ -2976,7 +2968,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                 e.stopPropagation();
                 triggerDownloadUrl(recordedVideo.url, recordedVideo.filename);
               }}
-              className="hidden items-center gap-1.5 rounded-full border border-[#d8c08a]/40 bg-[#d8c08a]/15 px-3 py-1.5 text-xs font-medium text-[#f3ead3] backdrop-blur-md transition hover:bg-[#d8c08a]/25 sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#d8c08a]/40 bg-[#d8c08a]/15 px-3 py-1.5 text-xs font-medium text-[#f3ead3] backdrop-blur-md transition hover:bg-[#d8c08a]/25 sm:inline-flex"
               title="방금 녹화한 연주 영상 다시 저장"
             >
               <Download className="h-3.5 w-3.5 text-[#d8c08a]" />
@@ -2987,20 +2979,26 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           <button
             type="button"
             onClick={handleToggleAutoPlay}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold backdrop-blur-md transition ${
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:gap-1.5 sm:px-3.5 sm:text-xs ${
               isAutoPlaying
                 ? "bg-lime-300 text-slate-950"
                 : "border border-cyan-400/20 bg-[#041822]/75 text-cyan-50 hover:bg-[#082c3d]"
             }`}
           >
             {isAutoPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {isAutoPlaying ? "정지" : "자동 연주"}
+            {isAutoPlaying ? (
+              "정지"
+            ) : (
+              <span>
+                자동<span className="hidden sm:inline"> 연주</span>
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={handleReset}
-            className="rounded-full border border-cyan-400/20 bg-[#041822]/75 p-2 text-cyan-200/80 backdrop-blur-md hover:text-white"
+            className="shrink-0 rounded-full border border-cyan-400/20 bg-[#041822]/75 p-1.5 text-cyan-200/80 backdrop-blur-md hover:text-white sm:p-2"
             title="처음으로"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -3009,7 +3007,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="hidden rounded-full border border-cyan-400/20 bg-[#041822]/75 p-2 text-cyan-200/80 backdrop-blur-md hover:text-white sm:inline-flex"
+            className="hidden shrink-0 rounded-full border border-cyan-400/20 bg-[#041822]/75 p-2 text-cyan-200/80 backdrop-blur-md hover:text-white sm:inline-flex"
             title="steps.json 업로드"
           >
             <Upload className="h-3.5 w-3.5" />
@@ -3025,7 +3023,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
           <button
             type="button"
             onClick={() => setShowSettings((v) => !v)}
-            className="rounded-full border border-cyan-400/20 bg-[#041822]/75 p-2 text-cyan-200/80 backdrop-blur-md hover:text-white"
+            className="shrink-0 rounded-full border border-cyan-400/20 bg-[#041822]/75 p-1.5 text-cyan-200/80 backdrop-blur-md hover:text-white sm:p-2"
             title="접근성 · 음원 설정"
           >
             <Settings className="h-3.5 w-3.5" />
@@ -3035,7 +3033,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
 
       {/* Classical Sheet-Music Expression Marking (hidden during recording since canvas composites it directly) */}
       {!isCompleted && !activeAmazingGraceLyric && !isRecording && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-10 flex flex-col items-center px-4 text-center transition-all duration-700">
+        <div className="pointer-events-none fixed inset-x-0 top-[104px] z-10 flex flex-col items-center px-4 text-center transition-all duration-700 sm:top-16">
           <div className="flex items-center gap-3.5">
             <span
               className={`h-px w-8 bg-gradient-to-r from-transparent transition-colors duration-700 ${
@@ -3105,7 +3103,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       {showSettings && (
         <div
           data-hud="true"
-          className="fixed right-4 top-16 z-30 w-80 rounded-2xl border border-cyan-400/20 bg-[#041620]/95 p-4 text-xs shadow-2xl backdrop-blur-xl sm:right-6"
+          className="fixed right-3 top-[104px] z-30 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-cyan-400/20 bg-[#041620]/95 p-4 text-xs shadow-2xl backdrop-blur-xl sm:right-6 sm:top-16"
         >
           <div className="mb-3 flex items-center justify-between">
             <span className="font-semibold text-white">접근성 · 연주 설정</span>
@@ -3269,7 +3267,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
 
       {/* Concert-Hall Sing-Along Lyrics (deferred to canvas while recording so lyrics appear in the saved video!) */}
       {activeAmazingGraceLyric && !isRecording && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-10 flex flex-col items-center px-6 text-center transition-all duration-500 sm:top-[72px]">
+        <div className="pointer-events-none fixed inset-x-0 top-[104px] z-10 flex flex-col items-center px-6 text-center transition-all duration-500 sm:top-[72px]">
           <p className="font-recital text-2xl font-normal tracking-wider drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)] sm:text-4xl">
             <span className="text-[#f7ecd2]">{activeAmazingGraceLyric.sung}</span>
             <span className="text-[#d4e2e8]/55">{activeAmazingGraceLyric.rest}</span>
