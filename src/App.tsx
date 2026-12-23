@@ -17,6 +17,8 @@ export default function App() {
   const [pianoSongId, setPianoSongId] = useState<string | undefined>(undefined);
 
   const fetchSavedJobs = useCallback(() => {
+    const host = window.location.hostname;
+    if (host !== "localhost" && host !== "127.0.0.1") return;
     fetch("/api/saved-jobs")
       .then((r) => (r.ok ? r.json() : []))
       .then((list: SavedJobItem[]) => setSavedJobs(list))
