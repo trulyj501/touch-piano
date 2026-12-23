@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
+  Columns2,
   Disc3,
   Download,
   Music,
@@ -501,8 +502,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const [customTitle, setCustomTitle] = useState<string | null>(null);
   const [profile, setProfile] = useState<"ballad_arp" | "ballad_pulse">("ballad_arp");
   const [granularity, setGranularity] = useState<"beat" | "half_bar">("half_bar");
-  const [visualTheme, setVisualTheme] = useState<"concert" | "pipes" | "vinyl">("concert");
-  const visualThemeRef = useRef<"concert" | "pipes" | "vinyl">("concert");
+  const [visualTheme, setVisualTheme] = useState<"concert" | "pipes" | "vinyl" | "duo">("concert");
+  const visualThemeRef = useRef<"concert" | "pipes" | "vinyl" | "duo">("concert");
   const [soundMode, setSoundMode] = useState<InstrumentSoundMode>("piano");
   const [instrumentLoading, setInstrumentLoading] = useState(false);
   const vinylSpriteRef = useRef<HTMLCanvasElement | null>(null);
@@ -651,6 +652,29 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       alpha: number;
       rgb: [number, number, number];
     }>,
+    duoFocus: -1,
+    duoLeftFlash: 0,
+    duoRightFlash: 0,
+    duoGuidePulse: 0,
+    duoLastTap: null as { side: "left" | "right"; x: number; y: number } | null,
+    duoRipples: [] as Array<{
+      x: number;
+      y: number;
+      r: number;
+      maxR: number;
+      alpha: number;
+      rgb: string;
+      doubleRing: boolean;
+    }>,
+    duoMotes: [] as Array<{
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      size: number;
+      alpha: number;
+      rgb: string;
+    }>,
   });
 
   const initBgBokeh = (w: number, h: number) => {
@@ -709,6 +733,13 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     st.pipeCamPos = 0;
     st.pipeGlideActive = false;
     st.pipeHitRipples = [];
+    st.duoFocus = -1;
+    st.duoLeftFlash = 0;
+    st.duoRightFlash = 0;
+    st.duoGuidePulse = 0;
+    st.duoLastTap = null;
+    st.duoRipples = [];
+    st.duoMotes = [];
     clearFinaleState();
 
     if (steps.length === 0) {
@@ -1120,6 +1151,65 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             }
           }
         }
+
+        // Duo Stage ("듀오 스테이지") soft-guidance visual response
+        {
+          const expectedSide: "left" | "right" = index % 2 === 0 ? "left" : "right";
+          const tap = st.duoLastTap;
+          st.duoLastTap = null;
+          const actualSide: "left" | "right" = tap ? tap.side : expectedSide;
+          const isGuidedHit = actualSide === expectedSide;
+          const stageCy = hNow * 0.54;
+          const defaultX = actualSide === "left" ? wNow * 0.25 : wNow * 0.75;
+          const fx = tap ? tap.x : defaultX;
+          const fy = tap ? tap.y : stageCy;
+          const sideRgb = actualSide === "left" ? "102, 208, 228" : "242, 208, 128";
+
+          if (isGuidedHit) {
+            if (actualSide === "left") st.duoLeftFlash = 1;
+            else st.duoRightFlash = 1;
+            st.duoGuidePulse = 0;
+            st.duoRipples.push({
+              x: fx,
+              y: fy,
+              r: 16,
+              maxR: Math.min(wNow, hNow) * 0.42,
+              alpha: 0.88,
+              rgb: sideRgb,
+              doubleRing: true,
+            });
+            const moteCount = Math.min(14, 8 + step.anchor.notes.length * 2);
+            for (let m = 0; m < moteCount; m += 1) {
+              if (st.duoMotes.length >= 64) st.duoMotes.shift();
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 0.02 + Math.random() * 0.055;
+              st.duoMotes.push({
+                x: fx + Math.cos(ang) * (8 + Math.random() * 24),
+                y: fy + Math.sin(ang) * (8 + Math.random() * 24),
+                vx: Math.cos(ang) * spd,
+                vy: -(0.045 + Math.random() * 0.085),
+                size: 2.2 + Math.random() * 3.4,
+                alpha: 0.78 + Math.random() * 0.22,
+                rgb: sideRgb,
+              });
+            }
+          } else {
+            // Soft guidance: music continues gently, subtle ripple on tapped side + gentle shimmer nudge on next expected side
+            if (actualSide === "left") st.duoLeftFlash = Math.max(st.duoLeftFlash, 0.35);
+            else st.duoRightFlash = Math.max(st.duoRightFlash, 0.35);
+            st.duoGuidePulse = 1;
+            st.duoRipples.push({
+              x: fx,
+              y: fy,
+              r: 12,
+              maxR: Math.min(wNow, hNow) * 0.22,
+              alpha: 0.42,
+              rgb: "184, 206, 214",
+              doubleRing: false,
+            });
+          }
+          if (st.duoRipples.length > 10) st.duoRipples.shift();
+        }
         if (
           !isAutoPlayingRef.current &&
           typeof navigator !== "undefined" &&
@@ -1504,6 +1594,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       const currentTheme = visualThemeRef.current;
       const isVinylTheme = currentTheme === "vinyl";
       const isPipesTheme = currentTheme === "pipes";
+      const isDuoTheme = currentTheme === "duo";
       const isConcertTheme = currentTheme === "concert";
 
       if (isVinylTheme) {
@@ -1731,6 +1822,57 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             ctx.fillRect(bx, barCenterY - bh * 0.5, bw, bh);
           }
           ctx.restore();
+        }
+      } else if (isDuoTheme) {
+        // --- DUO STAGE ("듀오 스테이지"): Left (Sapphire-Teal) <-> Right (Champagne-Gold) Bilateral Concert Stage ---
+        const nextExpectedSide: "left" | "right" =
+          st.nextTargetBunchIndex % 2 === 0 ? "left" : "right";
+        const targetFocus = st.isCompleted ? 0 : nextExpectedSide === "left" ? -1 : 1;
+        st.duoFocus += (targetFocus - st.duoFocus) * (1 - Math.exp(-dt * 0.009));
+        st.duoLeftFlash *= Math.pow(0.92, dt * 0.0625);
+        st.duoRightFlash *= Math.pow(0.92, dt * 0.0625);
+        st.duoGuidePulse *= Math.pow(0.94, dt * 0.0625);
+
+        const leftWeight = Math.max(0, Math.min(1, 0.5 - st.duoFocus * 0.5));
+        const rightWeight = Math.max(0, Math.min(1, 0.5 + st.duoFocus * 0.5));
+
+        // Base deep velvet concert stage
+        ctx.fillStyle = "#04080a";
+        ctx.fillRect(0, 0, w, h);
+
+        const stageCy = h * 0.54;
+        const glowR = Math.max(w * 0.62, h * 0.56);
+
+        // Left ambient sapphire-teal spotlight
+        const leftAlpha = 0.06 + leftWeight * 0.22 + st.duoLeftFlash * 0.16;
+        const leftGrad = ctx.createRadialGradient(w * 0.25, stageCy, 12, w * 0.25, stageCy, glowR);
+        leftGrad.addColorStop(0, `rgba(56, 168, 198, ${leftAlpha.toFixed(3)})`);
+        leftGrad.addColorStop(0.5, `rgba(22, 86, 114, ${(leftAlpha * 0.45).toFixed(3)})`);
+        leftGrad.addColorStop(1, "rgba(4, 8, 10, 0)");
+        ctx.fillStyle = leftGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Right ambient champagne-gold spotlight
+        const rightAlpha = 0.06 + rightWeight * 0.22 + st.duoRightFlash * 0.16;
+        const rightGrad = ctx.createRadialGradient(w * 0.75, stageCy, 12, w * 0.75, stageCy, glowR);
+        rightGrad.addColorStop(0, `rgba(228, 192, 104, ${rightAlpha.toFixed(3)})`);
+        rightGrad.addColorStop(0.5, `rgba(148, 112, 46, ${(rightAlpha * 0.42).toFixed(3)})`);
+        rightGrad.addColorStop(1, "rgba(4, 8, 10, 0)");
+        ctx.fillStyle = rightGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle champagne-gold center stage hairline divider
+        if (!st.isCompleted) {
+          const divTop = w < 640 ? 156 : 120;
+          const divBot = h - 88;
+          const divGrad = ctx.createLinearGradient(w * 0.5, divTop, w * 0.5, divBot);
+          divGrad.addColorStop(0, "rgba(216, 192, 138, 0)");
+          divGrad.addColorStop(0.18, "rgba(216, 192, 138, 0.22)");
+          divGrad.addColorStop(0.5, "rgba(232, 210, 154, 0.30)");
+          divGrad.addColorStop(0.82, "rgba(216, 192, 138, 0.22)");
+          divGrad.addColorStop(1, "rgba(216, 192, 138, 0)");
+          ctx.fillStyle = divGrad;
+          ctx.fillRect(w * 0.5 - 0.5, divTop, 1, Math.max(40, divBot - divTop));
         }
       } else if (bgCanvasRef.current) {
         ctx.drawImage(bgCanvasRef.current, 0, 0, w, h);
@@ -2148,6 +2290,145 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             ctx.fill();
           }
         }
+      } else if (isDuoTheme) {
+        // --- DUO STAGE FOREGROUND: Breathing Left/Right Target Auras, Soft-Guidance Ripples & Motes ---
+        const stageCy = h * 0.54;
+        const leftCx = w * 0.25;
+        const rightCx = w * 0.75;
+        const nextExpectedSide: "left" | "right" =
+          st.nextTargetBunchIndex % 2 === 0 ? "left" : "right";
+        const breath = 0.5 + 0.5 * Math.sin(now * 0.0034);
+        const baseRingR = Math.max(36, Math.min(w * 0.16, h * 0.095, 76));
+
+        const drawSideAura = (
+          cx: number,
+          isActive: boolean,
+          flash: number,
+          rgb: string,
+          label: string,
+        ) => {
+          const nudge = isActive ? st.duoGuidePulse * 0.35 : 0;
+          const ringR =
+            baseRingR * (isActive ? 1.0 + breath * 0.1 + flash * 0.16 + nudge * 0.18 : 0.78 + flash * 0.1);
+          const alpha = isActive
+            ? Math.min(1, 0.62 + breath * 0.22 + flash * 0.25 + nudge)
+            : 0.16 + flash * 0.28;
+
+          // Soft inner halo
+          const haloGrad = ctx.createRadialGradient(cx, stageCy, 0, cx, stageCy, ringR * 1.9);
+          haloGrad.addColorStop(0, `rgba(${rgb}, ${(alpha * (isActive ? 0.34 : 0.12)).toFixed(3)})`);
+          haloGrad.addColorStop(0.55, `rgba(${rgb}, ${(alpha * (isActive ? 0.12 : 0.04)).toFixed(3)})`);
+          haloGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(cx, stageCy, ringR * 1.9, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Outer breathing ring
+          ctx.strokeStyle = `rgba(${rgb}, ${(alpha * (isActive ? 0.86 : 0.45)).toFixed(3)})`;
+          ctx.lineWidth = isActive ? 2.2 : 1.1;
+          ctx.beginPath();
+          ctx.arc(cx, stageCy, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Subtle inner core orb when active
+          if (isActive) {
+            const coreR = Math.max(6, ringR * (0.18 + breath * 0.05));
+            ctx.fillStyle = `rgba(255, 250, 236, ${(0.55 + breath * 0.35).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(cx, stageCy, coreR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Refined recital serif label ("왼손" / "오른손")
+          ctx.save();
+          ctx.globalCompositeOperation = "source-over";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = `400 ${w < 640 ? 13 : 15}px "Cormorant Garamond", "Gowun Batang", Georgia, serif`;
+          ctx.fillStyle = `rgba(${rgb}, ${(isActive ? 0.88 : 0.32).toFixed(3)})`;
+          ctx.fillText(label, cx, stageCy + ringR + 24);
+          ctx.restore();
+        };
+
+        if (!st.isCompleted) {
+          drawSideAura(leftCx, nextExpectedSide === "left", st.duoLeftFlash, "102, 208, 228", "왼손");
+          drawSideAura(rightCx, nextExpectedSide === "right", st.duoRightFlash, "242, 208, 128", "오른손");
+        }
+
+        // Expanding touch ripples
+        for (let i = st.duoRipples.length - 1; i >= 0; i -= 1) {
+          const rp = st.duoRipples[i];
+          rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-dt * 0.0065));
+          rp.alpha *= Math.pow(0.935, dt * 0.0625);
+          if (rp.alpha < 0.015) {
+            st.duoRipples.splice(i, 1);
+            continue;
+          }
+          ctx.strokeStyle = `rgba(${rp.rgb}, ${rp.alpha.toFixed(3)})`;
+          ctx.lineWidth = rp.doubleRing ? 2 : 1.2;
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (rp.doubleRing && rp.r > 24) {
+            ctx.strokeStyle = `rgba(255, 248, 228, ${(rp.alpha * 0.45).toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(rp.x, rp.y, rp.r * 0.68, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+
+        // Rising luminous motes on guided hits
+        for (let i = st.duoMotes.length - 1; i >= 0; i -= 1) {
+          const m = st.duoMotes[i];
+          m.x += m.vx * dt;
+          m.y += m.vy * dt;
+          m.alpha *= Math.pow(0.955, dt * 0.0625);
+          if (m.alpha < 0.015) {
+            st.duoMotes.splice(i, 1);
+            continue;
+          }
+          ctx.fillStyle = `rgba(${m.rgb}, ${m.alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Bottom Duo Mini-Score (colored by Left sapphire-teal / Right champagne-gold)
+        if (st.miniDots.length > 0) {
+          const marginX = w * (0.14 - finaleExpand * 0.03);
+          const scoreW = w - marginX * 2;
+          const miniTop = h - 68;
+          const miniH = 34;
+          const curTop = miniTop + (h * 0.14 - miniTop) * finaleExpand;
+          const curH = miniH + (h * 0.27 - miniH) * finaleExpand;
+          const dotScale = 1 + finaleExpand * 1.85;
+
+          for (const d of st.miniDots) {
+            const played = st.isCompleted || d.bunchIndex < st.nextTargetBunchIndex;
+            const dx = marginX + d.normX * scoreW;
+            const dy = curTop + d.normY * curH;
+            const r = d.radius * dotScale;
+            const isLeftNote = d.bunchIndex % 2 === 0;
+
+            if (played) {
+              const shimmer =
+                finaleExpand > 0.1
+                  ? 0.6 + 0.18 * Math.sin(now * 0.0016 + d.normX * 7)
+                  : 0.88;
+              ctx.globalAlpha = shimmer;
+              ctx.fillStyle = isLeftNote ? "rgb(112, 214, 232)" : "rgb(242, 210, 134)";
+            } else {
+              ctx.globalAlpha = 0.24 * (1 - finaleExpand);
+              ctx.fillStyle = isLeftNote ? "rgb(64, 140, 162)" : "rgb(172, 146, 86)";
+            }
+            ctx.beginPath();
+            ctx.arc(dx, dy, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
 
       ctx.restore();
@@ -2481,12 +2762,24 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     if (!engine) return;
     const verdict = engine.evaluatePointerDown(e);
     if (!verdict.accepted) return;
+
+    const tappedSide: "left" | "right" = e.clientX < window.innerWidth * 0.5 ? "left" : "right";
+    perfRef.current.duoLastTap = { side: tappedSide, x: e.clientX, y: e.clientY };
+
+    let playScale = verdict.dynamicScale;
+    if (visualThemeRef.current === "duo") {
+      const expectedSide: "left" | "right" =
+        perfRef.current.nextTargetBunchIndex % 2 === 0 ? "left" : "right";
+      if (tappedSide === expectedSide) {
+        playScale = Math.min(1.2, playScale * 1.06);
+      }
+    }
+
     if (audioReady) {
-      engine.triggerNextStep(verdict.dynamicScale);
+      engine.triggerNextStep(playScale);
     } else {
-      const scale = verdict.dynamicScale;
       void ensureAudioReady().then(() => {
-        engineRef.current?.triggerNextStep(scale);
+        engineRef.current?.triggerNextStep(playScale);
       });
     }
   };
@@ -2683,7 +2976,13 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
             onClick={(e) => {
               e.stopPropagation();
               setVisualTheme((t) =>
-                t === "concert" ? "pipes" : t === "pipes" ? "vinyl" : "concert",
+                t === "concert"
+                  ? "pipes"
+                  : t === "pipes"
+                    ? "vinyl"
+                    : t === "vinyl"
+                      ? "duo"
+                      : "concert",
               );
             }}
             className={`inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:px-3 sm:text-xs ${
@@ -2691,14 +2990,18 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                 ? "border border-[#e4c88b]/60 bg-[#e4c88b]/20 text-[#f8eed6]"
                 : visualTheme === "vinyl"
                   ? "border border-[#d8c08a]/60 bg-[#d8c08a]/25 text-[#f7ecd2]"
-                  : "border border-cyan-300/45 bg-cyan-400/15 text-cyan-50 hover:bg-cyan-400/25"
+                  : visualTheme === "duo"
+                    ? "border border-[#d8c08a]/55 bg-[#0c2632]/80 text-[#f7ecd2]"
+                    : "border border-cyan-300/45 bg-cyan-400/15 text-cyan-50 hover:bg-cyan-400/25"
             }`}
-            title="연주장 → 리사이틀 바 → 턴테이블"
+            title="연주장 → 리사이틀 바 → 턴테이블 → 듀오 스테이지"
           >
             {visualTheme === "pipes" ? (
               <BarChart3 className="h-3.5 w-3.5 text-[#e4c88b]" />
             ) : visualTheme === "vinyl" ? (
               <Disc3 className="h-3.5 w-3.5 text-[#d8c08a]" />
+            ) : visualTheme === "duo" ? (
+              <Columns2 className="h-3.5 w-3.5 text-[#e8cf92]" />
             ) : (
               <Music className="h-3.5 w-3.5 text-cyan-200" />
             )}
@@ -2707,7 +3010,9 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                 ? "리사이틀 바"
                 : visualTheme === "vinyl"
                   ? "턴테이블"
-                  : "연주장"}
+                  : visualTheme === "duo"
+                    ? "듀오 스테이지"
+                    : "연주장"}
             </span>
           </button>
 
