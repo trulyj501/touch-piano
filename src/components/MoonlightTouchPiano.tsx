@@ -2193,49 +2193,14 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         st.pipeSparks = [];
 
         const centerX = w * 0.5;
-        const hasLyricsPipes = Boolean(stageOverlayRef.current.activeAmazingGraceLyric);
-        const guideTop = hasLyricsPipes ? Math.max(176, h * 0.21) : Math.max(126, h * 0.17);
-        const guideBot = h - 78;
 
-        // Linear tracking using ultra-responsive st.pipeCamPos so Allegro runs always align inside the 56px Touch Zone
+        // Linear tracking using ultra-responsive st.pipeCamPos
         st.vinylGlow *= Math.pow(0.94, dt * 0.0625);
         const linearScale = w * 0.88;
         const pipeLinearX = (worldC: number): number => {
           const cDist = worldC - st.pipeCamPos;
           return centerX + cDist * linearScale;
         };
-        const nextBunchIdx = st.nextTargetBunchIndex;
-
-        // 1) Continuously tempo-adapted, eye-safe horizontal Touch Zone (20px..64px):
-        // Smoothly matches the actual screen spacing of the current phrase so ONE bar fits cleanly at any tempo
-        if (!st.isCompleted) {
-          const guideH = Math.max(120, guideBot - guideTop);
-          const phraseGapPx = curTempo * 0.000175 * linearScale;
-          const targetZoneW = Math.max(20, Math.min(64, phraseGapPx * 0.62));
-          smoothPipeZoneW += (targetZoneW - smoothPipeZoneW) * (1 - Math.exp(-dt * 0.004));
-          const zoneW = smoothPipeZoneW;
-          const zoneLeft = centerX - zoneW * 0.5;
-          const zoneRight = centerX + zoneW * 0.5;
-
-          const laneGrad = ctx.createLinearGradient(centerX, guideTop, centerX, guideBot);
-          laneGrad.addColorStop(0, "rgba(220, 234, 238, 0)");
-          laneGrad.addColorStop(0.14, "rgba(220, 234, 238, 0.055)");
-          laneGrad.addColorStop(0.5, "rgba(232, 238, 240, 0.08)");
-          laneGrad.addColorStop(0.86, "rgba(220, 234, 238, 0.055)");
-          laneGrad.addColorStop(1, "rgba(220, 234, 238, 0)");
-          ctx.fillStyle = laneGrad;
-          ctx.fillRect(zoneLeft, guideTop, zoneW, guideH);
-
-          const edgeGrad = ctx.createLinearGradient(centerX, guideTop, centerX, guideBot);
-          edgeGrad.addColorStop(0, "rgba(238, 214, 154, 0)");
-          edgeGrad.addColorStop(0.14, "rgba(238, 214, 154, 0.17)");
-          edgeGrad.addColorStop(0.5, "rgba(244, 224, 174, 0.26)");
-          edgeGrad.addColorStop(0.86, "rgba(238, 214, 154, 0.17)");
-          edgeGrad.addColorStop(1, "rgba(238, 214, 154, 0)");
-          ctx.fillStyle = edgeGrad;
-          ctx.fillRect(zoneLeft, guideTop, 1, guideH);
-          ctx.fillRect(zoneRight - 1, guideTop, 1, guideH);
-        }
         st.pipeHitRipples = [];
 
         const playedScaleDecay = Math.pow(0.9, 0.0625 * dt);
@@ -2332,42 +2297,48 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         }
         st.djRipples = [];
 
-        // 3) Quiet Vertical Mini-Bar Score Progress (bottom -> rises gracefully on 100% finale)
+        // 3) Unified Floating Pill-Bar Mini-Score (matches the main Recital Bars in shape, pitch layout, and color)
         if (st.miniDots.length > 0) {
           const marginX = w * (0.14 - finaleExpand * 0.03);
           const scoreW = w - marginX * 2;
-          const miniBaseY = h - 38;
-          const miniMaxH = 24;
-          const finaleBaseY = h * 0.41;
-          const finaleMaxH = h * 0.22;
+          const miniTop = h - 68;
+          const miniH = 34;
+          const finaleTop = h * 0.14;
+          const finaleH = h * 0.27;
 
-          const curBaseY = miniBaseY + (finaleBaseY - miniBaseY) * finaleExpand;
-          const curMaxH = miniMaxH + (finaleMaxH - miniMaxH) * finaleExpand;
-          const barW = 2 + finaleExpand * 2.2;
+          const curTop = miniTop + (finaleTop - miniTop) * finaleExpand;
+          const curH = miniH + (finaleH - miniH) * finaleExpand;
+          const barW = 2.6 + finaleExpand * 2.4;
+          const baseBarH = 7.5 + finaleExpand * 12;
 
           for (const d of st.miniDots) {
             const played = st.isCompleted || d.bunchIndex < st.nextTargetBunchIndex;
             const dx = marginX + d.normX * scoreW;
-            const bh = Math.max(4, (1 - d.normY * 0.78) * curMaxH);
+            const dy = curTop + d.normY * curH;
+            const bh = baseBarH * (d.radius > 2.3 ? 1.18 : 0.96);
+
+            const [cr, cg, cb] = PARLIAMENT_NOTES[d.tintIndex];
+            const sr = Math.min(244, cr + 34);
+            const sg = Math.min(234, cg + 34);
+            const sb = Math.min(220, cb + 26);
 
             if (played) {
-              const [cr, cg, cb] = PARLIAMENT_NOTES[d.tintIndex];
               const shimmer =
                 finaleExpand > 0.1
-                  ? 0.56 + 0.18 * Math.sin(now * 0.0016 + d.normX * 7)
-                  : 0.82;
-              const mix = 0.26 + finaleExpand * 0.42;
-              const rr = Math.round(Math.min(242, cr + 30) * (1 - mix) + 232 * mix);
-              const gg = Math.round(Math.min(234, cg + 30) * (1 - mix) + 206 * mix);
-              const bb = Math.round(Math.min(214, cb + 22) * (1 - mix) + 146 * mix);
+                  ? 0.62 + 0.18 * Math.sin(now * 0.0016 + d.normX * 7)
+                  : 0.88;
+              const mix = 0.22 + finaleExpand * 0.36;
+              const rr = Math.min(255, Math.round(sr * (1 - mix) + 244 * mix));
+              const gg = Math.min(255, Math.round(sg * (1 - mix) + 224 * mix));
+              const bb = Math.min(255, Math.round(sb * (1 - mix) + 174 * mix));
               ctx.globalAlpha = shimmer;
               ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
             } else {
-              ctx.globalAlpha = 0.22 * (1 - finaleExpand);
-              ctx.fillStyle = "rgb(82, 138, 152)";
+              ctx.globalAlpha = 0.3 * (1 - finaleExpand);
+              ctx.fillStyle = `rgb(${sr}, ${sg}, ${sb})`;
             }
             ctx.beginPath();
-            ctx.roundRect(dx - barW * 0.5, curBaseY - bh, barW, bh, barW * 0.5);
+            ctx.roundRect(dx - barW * 0.5, dy - bh * 0.5, barW, bh, barW * 0.5);
             ctx.fill();
           }
         }
