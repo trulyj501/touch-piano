@@ -1,6 +1,7 @@
 import type {
   BalladStepsPayload,
   FollowerEvent,
+  InstrumentSoundMode,
   MusicStep,
   StepNote,
 } from "../audio/BalladTouchEngine";
@@ -1201,9 +1202,9 @@ function createMozartTwinkleVariations(): BalladStepsPayload {
 }
 
 /**
- * 7. 생일 축하 변주곡 — Happy Birthday (Jazz & Classic Variations, F Major)
- * Pure 1-tap = 1-note/chord direct score showcasing all 3 concert-hall moods:
- * Theme (Moderato) -> Late-Night Jazz Ballad (Adagio) -> Swinging Jazz Finale (Allegro) (~108 steps)
+ * 7. 생일 축하 변주곡 — Happy Birthday (Classic Theme & Jazz Variation, F Major)
+ * Pure 1-tap = 1-note/chord direct score:
+ * Theme (Moderato) -> Warm Jazz Variation & F6/9 Finale (~52 steps)
  */
 function createHappyBirthdayJazzVariations(): BalladStepsPayload {
   const out: DirectTapEvent[] = [];
@@ -1261,115 +1262,176 @@ function createHappyBirthdayJazzVariations(): BalladStepsPayload {
     );
   }
 
-  // --- PART 2: Late-Night Lounge Jazz Ballad (Adagio, rich 9th/13th Bill Evans voicings) ---
-  const jazzBalladEvents: Array<[number[], number[], number, boolean?]> = [
-    [[72], [53, 57, 60, 64], 480, true], // C5 pickup
-    [[72], [55, 58, 62], 460], // C5
-    // Fmaj9 -> Em7b5 -> A7b9 -> Dm9
-    [[74], [41, 52, 57, 60, 64], 560, true], // D5 (Fmaj9)
-    [[72], [40, 50, 55, 58], 520, true], // C5 (Em7b5)
-    [[77], [45, 55, 58, 61], 560, true], // F5 (A7b9)
-    [[76], [38, 50, 53, 57, 60], 860, true], // E5 (Dm9, smoky hold)
+  // --- PART 2: Warm Jazz Variation & F6/9 Finale (lush 9th/13th voicings, zero clashes) ---
+  const jazzEvents: Array<[number[], number[], number, boolean?]> = [
+    // Phrase 1: C5 - C5 - D5 - C5 - F5 - E5
+    [[72], [53, 57, 60], 340, true], // C5 (F)
+    [[72], [53, 57, 62], 300], // C5 (F6)
+    [[74], [41, 53, 57, 60, 64], 440, true], // D5 (Fmaj9)
+    [[72], [45, 55, 60, 64], 420, true], // C5 (Am7)
+    [[77], [38, 50, 53, 57, 60], 460, true], // F5 (Dm7)
+    [[76], [48, 55, 58, 62, 64], 760, true], // E5 (C9, warm jazz hold)
 
-    [[72], [53, 57, 60], 480], // C5
-    [[72], [53, 57, 60], 460], // C5
-    // G13 -> Gm9 -> C13b9 -> Fmaj9
-    [[74], [43, 53, 59, 64], 560, true], // D5 (G13)
-    [[72], [43, 53, 58, 62], 520, true], // C5 (Gm9)
-    [[79], [48, 58, 61, 64], 580, true], // G5 (C13b9!)
-    [[77], [41, 52, 57, 60, 64], 880, true], // F5 (Fmaj9)
+    // Phrase 2: C5 - C5 - D5 - C5 - G5 - F5
+    [[72], [53, 58, 62], 340], // C5 (Gm9)
+    [[72], [53, 58, 62], 300], // C5
+    [[74], [43, 53, 58, 62], 440, true], // D5 (Gm9)
+    [[72], [48, 55, 58, 64], 420, true], // C5 (C7)
+    [[79], [48, 58, 64, 69], 480, true], // G5 (C13!)
+    [[77], [41, 53, 57, 60, 64], 780, true], // F5 (Fmaj9)
 
-    // Lush Jazz Bridge: F13 -> Bbmaj9 -> Am7 -> D7b9 -> Gm9 -> C13 -> Fmaj9
-    [[72], [41, 51, 57, 62], 480, true], // C5 (F13)
-    [[72], [51, 57, 62], 460], // C5
-    [[84], [46, 53, 57, 60, 62], 620, true], // C6 (Bbmaj9)
-    [[81], [45, 55, 60, 64], 540, true], // A5 (Am7)
-    [[77], [38, 51, 54, 60], 560, true], // F5 (D7b9!)
-    [[76], [43, 53, 58, 62], 540, true], // E5 (Gm9)
-    [[74], [43, 53, 58, 62], 780], // D5 (Gm9 hold)
+    // Phrase 3: C5 - C5 - C6 - A5 - F5 - E5 - D5
+    [[72], [41, 53, 57, 63], 340, true], // C5 (F7 -> Bbmaj9)
+    [[72], [53, 57, 63], 300], // C5
+    [[84], [46, 53, 58, 62, 65], 500, true], // C6 (Bbmaj9)
+    [[81], [45, 55, 60, 64], 440, true], // A5 (Am7)
+    [[77], [43, 53, 58, 62], 440, true], // F5 (Gm9)
+    [[76], [48, 55, 58, 64], 420, true], // E5 (C7)
+    [[74], [46, 53, 58, 62, 65], 720, true], // D5 (Bbmaj9, warm hold)
 
-    [[82], [48, 58, 64, 69], 500, true], // Bb5 (C13)
-    [[82], [58, 64, 69], 460], // Bb5
-    [[81], [45, 55, 60, 64], 560, true], // A5 (Am7)
-    [[77], [38, 51, 54, 60], 540, true], // F5 (D7b9)
-    [[79], [43, 53, 58, 62], 560, true], // G5 (Gm9)
-    [[77], [41, 52, 57, 60, 64], 860, true], // F5 (Fmaj9)
+    // Phrase 4: Bb5 - Bb5 - A5 - F5 - G5 -> Radiant Jazz F6/9 Finale
+    [[82], [43, 53, 58, 62], 350, true], // Bb5 (Gm9)
+    [[82], [53, 58, 62], 310], // Bb5
+    [[81], [48, 53, 57, 60], 460, true], // A5 (Fmaj7/C)
+    [[77], [45, 55, 60, 64], 420, true], // F5 (Am7)
+    [[79], [48, 58, 62, 64], 520, true], // G5 (C9, ritardando)
   ];
 
-  for (const [mel, lh, dt, reset] of jazzBalladEvents) {
+  for (const [mel, lh, dt, reset] of jazzEvents) {
     pushTap(
       [
-        ...lh.map((b) => makeNote(b, b <= 50 ? 0.62 : 0.46, dt * 1.9, b <= 50)),
-        ...mel.map((m) => makeNote(m, 0.82, dt * 1.7, false)),
+        ...lh.map((b) => makeNote(b, b <= 50 ? 0.64 : 0.48, dt * 1.85, b <= 50)),
+        ...mel.map((m) => makeNote(m, 0.85, dt * 1.65, false)),
       ],
       dt,
       reset ?? false,
-      145,
+      135,
     );
   }
 
-  // --- PART 3: Swinging Jazz Improv & Celebratory Finale (Allegro, sparkling upbeat runs!) ---
-  const swingRuns: Array<{ lh?: number[]; mel: number[]; dt: number; vel?: number; reset?: boolean }> = [
-    // Playful bluesy pickup & swing run into D5 -> F5 -> E5
-    { lh: [41, 53], mel: [72], dt: 240, vel: 0.86, reset: true },
-    { mel: [72], dt: 230, vel: 0.82 },
-    { lh: [57, 60, 64], mel: [74], dt: 260, vel: 0.90 }, // D5
-    { mel: [75], dt: 220, vel: 0.82 }, // Eb5 blue-note grace!
-    { lh: [41, 53], mel: [76], dt: 250, vel: 0.88 }, // E5
-    { mel: [77], dt: 260, vel: 0.90 }, // F5
-    { lh: [48, 58, 64], mel: [76], dt: 320, vel: 0.90, reset: true }, // E5 (C7)
-    { mel: [72], dt: 240, vel: 0.84 },
-    { mel: [74], dt: 240, vel: 0.86 },
-    { lh: [48, 58, 64], mel: [79], dt: 290, vel: 0.92, reset: true }, // G5
-    { mel: [77], dt: 260, vel: 0.90 }, // F5
-    { lh: [41, 53, 57, 64], mel: [72], dt: 250, vel: 0.86, reset: true },
-    { mel: [76], dt: 230, vel: 0.84 },
-    { mel: [79], dt: 240, vel: 0.88 },
-    // High soaring C6 jazz climax cascade!
-    { lh: [41, 53, 57, 64], mel: [84], dt: 290, vel: 0.94, reset: true }, // C6!
-    { mel: [83], dt: 220, vel: 0.84 }, // B5 chromatic passing
-    { lh: [45, 55, 60], mel: [81], dt: 260, vel: 0.90, reset: true }, // A5
-    { mel: [79], dt: 230, vel: 0.86 }, // G5
-    { lh: [46, 53, 58, 62], mel: [77], dt: 260, vel: 0.90, reset: true }, // F5
-    { mel: [76], dt: 230, vel: 0.86 }, // E5
-    { lh: [46, 53, 58, 62], mel: [74], dt: 300, vel: 0.90 }, // D5
-    // Final Celebratory Jazz Turnaround (Bb5 -> A5 -> F5 -> G5 -> Fmaj9#11!)
-    { lh: [48, 58, 64], mel: [82], dt: 250, vel: 0.92, reset: true }, // Bb5
-    { mel: [82], dt: 230, vel: 0.88 },
-    { lh: [45, 55, 60, 64], mel: [81], dt: 270, vel: 0.92, reset: true }, // A5
-    { mel: [77], dt: 250, vel: 0.88 }, // F5
-    { lh: [43, 53, 58, 62], mel: [79], dt: 290, vel: 0.92, reset: true }, // G5 (Gm9)
-    { lh: [48, 58, 62, 64], mel: [76], dt: 310, vel: 0.90, reset: true }, // C9 anticipation
-  ];
-
-  for (const sr of swingRuns) {
-    pushTap(
-      [
-        ...(sr.lh ?? []).map((b) => makeNote(b, b <= 50 ? 0.68 : 0.50, 680, b <= 50)),
-        ...sr.mel.map((m) => makeNote(m, sr.vel ?? 0.88, 520, false)),
-      ],
-      sr.dt,
-      sr.reset ?? false,
-      95,
-    );
-  }
-
-  // Grand Celebratory Jazz Finale Chord (Fmaj9#11 rolled glow!)
+  // Sparkling Jazz F6/9 Finale Chord (warm, rich, 100% consonant!)
   pushTap(
     [
-      makeNote(29, 0.72, 3800, true), // F1
-      makeNote(41, 0.72, 3800, true), // F2
-      makeNote(52, 0.58, 3600, true), // E3 (maj7)
-      makeNote(57, 0.62, 3600, true), // A3
-      makeNote(60, 0.60, 3600, true), // C4
-      makeNote(67, 0.66, 3600, true), // G4 (9th)
-      makeNote(71, 0.62, 3600, true), // B4 (#11 sparkle!)
-      makeNote(77, 0.92, 3800, true), // F5
+      makeNote(29, 0.74, 3800, true), // F1
+      makeNote(41, 0.76, 3800, true), // F2
+      makeNote(53, 0.64, 3600, true), // F3
+      makeNote(57, 0.64, 3600, true), // A3
+      makeNote(62, 0.64, 3600, true), // D4 (6th)
+      makeNote(67, 0.68, 3600, true), // G4 (9th)
+      makeNote(72, 0.72, 3600, true), // C5
+      makeNote(77, 0.94, 3800, true), // F5
     ],
     1400,
     true,
     130,
   );
+
+  return compileDirectScore(out);
+}
+
+/**
+ * 4인 합주 전용 생일 축하곡 파트 악보 생성 (피아노 · 기타 · 베이스 · 드럼 — 모두 동일한 50스텝·박자 싱크!)
+ */
+export function getHappyBirthdayPartPayload(mode: InstrumentSoundMode): BalladStepsPayload {
+  if (mode !== "bass" && mode !== "guitar") {
+    return createHappyBirthdayJazzVariations();
+  }
+
+  // Exact 50-step shared timeline (25 classic theme + 24 jazz variation + 1 finale)
+  const dts = [
+    // Part 1: Classic Theme (25 steps)
+    290, 260, 420, 400, 420, 740,
+    290, 260, 420, 400, 420, 740,
+    290, 260, 440, 400, 420, 400, 700,
+    300, 270, 420, 400, 460, 820,
+    // Part 2: Jazz Variation (24 steps)
+    340, 300, 440, 420, 460, 760,
+    340, 300, 440, 420, 480, 780,
+    340, 300, 500, 440, 440, 420, 720,
+    350, 310, 460, 420, 520,
+    // Finale (1 step)
+    1400,
+  ];
+
+  const out: DirectTapEvent[] = [];
+
+  if (mode === "bass") {
+    // Warm Acoustic Upright Bass: Part 1 root-5th waltz bass -> Part 2 smooth jazz walking bassline
+    const bassMidis: number[] = [
+      // Part 1 (F Major: F=41, C=36/48, G=43, Bb=46, A=45, E=40, D=38)
+      48, 48, 41, 45, 48, 36,
+      43, 40, 36, 40, 43, 41,
+      41, 45, 41, 45, 46, 48, 46,
+      46, 43, 41, 45, 48, 41,
+      // Part 2 (Jazz Walking Bass)
+      41, 43, 41, 45, 38, 48,
+      43, 41, 43, 48, 48, 41,
+      41, 45, 46, 45, 43, 48, 46,
+      43, 46, 48, 45, 48,
+      // Finale
+      41,
+    ];
+    bassMidis.forEach((midi, idx) => {
+      const dt = dts[idx] ?? 420;
+      const isFinale = idx === bassMidis.length - 1;
+      out.push({
+        notes: isFinale
+          ? [makeNote(29, 0.85, 3600, true), makeNote(41, 0.9, 3600, true)]
+          : [makeNote(midi, idx >= 25 ? 0.86 : 0.82, dt * 1.35, true)],
+        dtMs: dt,
+        pedalReset: true,
+        pedalReleaseMs: 85,
+      });
+    });
+    return compileDirectScore(out);
+  }
+
+  // mode === "guitar": Warm Nylon Classical / Jazz Guitar Comping Chords (guitar range E3..A5)
+  const F = [53, 57, 60, 65];
+  const Fmaj9 = [53, 57, 60, 64, 67];
+  const F7 = [53, 57, 60, 63];
+  const C7 = [48, 55, 58, 64];
+  const C9 = [48, 58, 62, 64];
+  const C13 = [48, 58, 64, 69];
+  const Gm7 = [55, 58, 62, 65];
+  const Bb = [46, 53, 58, 62];
+  const Bbmaj9 = [46, 53, 58, 62, 65];
+  const Am7 = [52, 55, 60, 64];
+  const Dm7 = [50, 53, 57, 60];
+  const F69 = [41, 53, 57, 62, 67, 72];
+
+  const guitarChords: number[][] = [
+    // Part 1: Classic Acoustic Guitar Strums
+    [60], [60], F, [57, 60], F, C7,
+    [58], [58], C7, [55, 58], Gm7, F,
+    [57, 60], [57, 60], Fmaj9, [57, 60], Bb, [53, 58], Bb,
+    [58, 62], [58, 62], F, [53, 57], C9, F,
+    // Part 2: Smooth Jazz Guitar Voicings
+    [57, 60], [57, 62], Fmaj9, Am7, Dm7, C9,
+    [53, 58], [53, 58], Gm7, C7, C13, Fmaj9,
+    F7, [57, 63], Bbmaj9, Am7, Gm7, C7, Bbmaj9,
+    Gm7, [53, 58], F, Am7, C9,
+    // Finale
+    F69,
+  ];
+
+  guitarChords.forEach((chord, idx) => {
+    const dt = dts[idx] ?? 420;
+    const isFinale = idx === guitarChords.length - 1;
+    out.push({
+      notes: chord.map((m, i) =>
+        makeNote(
+          m,
+          isFinale ? 0.88 : i === chord.length - 1 ? 0.78 : 0.62,
+          isFinale ? 3600 : dt * 1.6,
+          isFinale || i === 0,
+        ),
+      ),
+      dtMs: dt,
+      pedalReset: chord.length >= 3,
+      pedalReleaseMs: 115,
+    });
+  });
 
   return compileDirectScore(out);
 }
@@ -1492,7 +1554,7 @@ export const MASTERPIECE_SONGS: MasterpieceSong[] = [
     id: "mp_happy_birthday_jazz",
     title: "생일 축하 변주곡 (Happy Birthday · Jazz Variations)",
     composer: "Jazz Piano Arrangement",
-    subtitle: "1터치 1음 클래식 주제 → 라운지 재즈 발라드 → 스윙 피날레",
+    subtitle: "1터치 1음 클래식 주제 → 재즈 변주",
     payload: createHappyBirthdayJazzVariations(),
   },
   {

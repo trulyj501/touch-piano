@@ -1,9 +1,9 @@
 import type { BalladStepsPayload, MusicStep, StepNote } from "../audio/BalladTouchEngine";
-import { MASTERPIECE_SONGS } from "./masterpieceSongs";
+import { MASTERPIECE_SONGS, getHappyBirthdayPartPayload } from "./masterpieceSongs";
 import { KIDS_CONCERT_SONGS } from "./kidsSongs";
 import { HYMN_SONGS } from "./hymnSongs";
 
-export { KIDS_CONCERT_SONGS, HYMN_SONGS };
+export { KIDS_CONCERT_SONGS, HYMN_SONGS, getHappyBirthdayPartPayload };
 
 function makeNote(
   midi: number,

@@ -1,3 +1,11 @@
+import {
+  ElectricPiano,
+  Mallet,
+  Reverb,
+  SplendidGrandPiano,
+  type Smplr,
+} from "smplr";
+
 export interface StepNote {
   midi: number;
   velocity: number; // 0 ~ 1
@@ -25,7 +33,20 @@ export interface BalladStepsPayload {
   steps: MusicStep[];
 }
 
-export type InstrumentSoundMode = "piano" | "guitar";
+export type InstrumentSoundMode =
+  | "piano"
+  | "splendid_piano"
+  | "guitar"
+  | "bass"
+  | "harp"
+  | "vibraphone"
+  | "marimba"
+  | "celesta"
+  | "epiano"
+  | "strings"
+  | "pizzicato"
+  | "cello"
+  | "violin";
 
 export interface BalladEngineCallbacks {
   onAnchorPlay?: (step: MusicStep, index: number, total: number) => void;
@@ -65,6 +86,16 @@ const SOUNDFONT_NOTE_MAP: Record<number, string> = {
 
 const SOUNDFONT_FOLDER_BY_MODE: Partial<Record<InstrumentSoundMode, string>> = {
   guitar: "acoustic_guitar_nylon-mp3",
+  bass: "fretless_bass-mp3",
+  harp: "orchestral_harp-mp3",
+  vibraphone: "vibraphone-mp3",
+  marimba: "marimba-mp3",
+  celesta: "celesta-mp3",
+  epiano: "electric_piano_1-mp3",
+  strings: "string_ensemble_1-mp3",
+  pizzicato: "pizzicato_strings-mp3",
+  cello: "cello-mp3",
+  violin: "violin-mp3",
 };
 
 export class BalladTouchEngine {
@@ -77,6 +108,8 @@ export class BalladTouchEngine {
   private samples = new Map<number, AudioBuffer>();
   private prefetchedBuffers = new Map<number, ArrayBuffer>();
   private instrumentBanks = new Map<string, Map<number, AudioBuffer>>();
+  private smplrInstruments = new Map<InstrumentSoundMode, Smplr>();
+  private smplrReady = new Set<InstrumentSoundMode>();
   private loadingModes = new Set<string>();
   private isPreloading = false;
   private soundMode: InstrumentSoundMode = "piano";
@@ -117,51 +150,110 @@ export class BalladTouchEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx({ latencyHint: "interactive" });
 
-      // 투명한 안전 리미터 (다이나믹 레인지를 뭉개지 않으면서 클리핑만 방지)
+      // 1) 스튜디오 마스터링 체인: 3밴드 뮤지컬 EQ -> 투명 글루 리미터 -> 출력
       this.limiter = this.ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -2;
-      this.limiter.knee.value = 8;
-      this.limiter.ratio.value = 4;
-      this.limiter.attack.value = 0.004;
-      this.limiter.release.value = 0.14;
+      this.limiter.threshold.value = -3;
+      this.limiter.knee.value = 12;
+      this.limiter.ratio.value = 3.5;
+      this.limiter.attack.value = 0.008;
+      this.limiter.release.value = 0.16;
       this.limiter.connect(this.ctx.destination);
       if (typeof this.ctx.createMediaStreamDestination === "function") {
         this.recordDest = this.ctx.createMediaStreamDestination();
         this.limiter.connect(this.recordDest);
       }
 
-      this.dryBus = this.ctx.createGain();
-      this.dryBus.gain.value = 1.0;
-      this.dryBus.connect(this.limiter);
+      // 따뜻한 저음 바디 (+2.4dB @ 115Hz) -> 중저역 탁함 정리 (-1.6dB @ 340Hz) -> 실키한 고음 에어감 (+2.2dB @ 6.8kHz)
+      const eqLow = this.ctx.createBiquadFilter();
+      eqLow.type = "lowshelf";
+      eqLow.frequency.value = 115;
+      eqLow.gain.value = 2.4;
 
-      // 하프·기타·비브라폰·마림바·첼레스타 등 어쿠스틱 악기 전용 투명 콘서트홀 버스
-      // (Salamander 피아노는 기존 dryBus 그대로 유지해 원음 퀄리티 100% 보존)
+      const eqMid = this.ctx.createBiquadFilter();
+      eqMid.type = "peaking";
+      eqMid.frequency.value = 340;
+      eqMid.Q.value = 0.9;
+      eqMid.gain.value = -1.6;
+
+      const eqHigh = this.ctx.createBiquadFilter();
+      eqHigh.type = "highshelf";
+      eqHigh.frequency.value = 6800;
+      eqHigh.gain.value = 2.2;
+
+      eqLow.connect(eqMid);
+      eqMid.connect(eqHigh);
+      eqHigh.connect(this.limiter);
+
+      // 2) 투명 콘서트홀 리버브 리턴 (저음 180Hz 이하 컷 -> 화음이 뭉개지지 않는 맑은 잔향)
+      const hallSendBus = this.ctx.createGain();
+      hallSendBus.gain.value = 1.0;
+
+      const hallHighpass = this.ctx.createBiquadFilter();
+      hallHighpass.type = "highpass";
+      hallHighpass.frequency.value = 180;
+      hallHighpass.Q.value = 0.6;
+      hallSendBus.connect(hallHighpass);
+
+      // 즉시 사용 가능한 콘서트홀 임펄스 (0ms 지연), smplr 알고리즘 리버브 준비 완료 시 자동 업그레이드
+      const fallbackConvolver = this.ctx.createConvolver();
+      fallbackConvolver.buffer = this.createHallImpulse(this.ctx, 2.35, 2.8, true);
+      const fallbackWet = this.ctx.createGain();
+      fallbackWet.gain.value = 1.0;
+      hallHighpass.connect(fallbackConvolver);
+      fallbackConvolver.connect(fallbackWet);
+      fallbackWet.connect(eqLow);
+
+      try {
+        const algoReverb = new Reverb(this.ctx);
+        void algoReverb
+          .ready()
+          .then(() => {
+            if (!this.ctx) return;
+            const algoWet = this.ctx.createGain();
+            algoWet.gain.value = 0.85;
+            hallHighpass.connect(algoReverb.input);
+            algoReverb.connect(algoWet);
+            algoWet.connect(eqLow);
+            // 알고리즘 리버브가 준비되면 기존 합성 임펄스를 부드럽게 크로스페이드 아웃
+            const t = this.ctx.currentTime;
+            fallbackWet.gain.setValueAtTime(fallbackWet.gain.value, t);
+            fallbackWet.gain.linearRampToValueAtTime(0.0001, t + 0.35);
+          })
+          .catch(() => {
+            // AudioWorklet 미지원 환경에서는 fallbackConvolver 계속 사용
+          });
+      } catch {
+        // fallbackConvolver 유지
+      }
+
+      // 3) 피아노 버스 (드라이 원음 + 은은한 18% 콘서트홀 공간감)
+      this.dryBus = this.ctx.createGain();
+      this.dryBus.gain.value = 1.04;
+      this.dryBus.connect(eqLow);
+
+      const pianoHallSend = this.ctx.createGain();
+      pianoHallSend.gain.value = 0.18;
+      this.dryBus.connect(pianoHallSend);
+      pianoHallSend.connect(hallSendBus);
+
+      // 4) 어쿠스틱 악기 버스 (기타·베이스·하프·비브라폰·마림바·첼레스타·EP — 24% 콘서트홀 공간감)
       this.acousticBus = this.ctx.createGain();
       this.acousticBus.gain.value = 1.0;
 
       const acousticDry = this.ctx.createGain();
-      acousticDry.gain.value = 1.38;
-
-      const acousticWet = this.ctx.createGain();
-      acousticWet.gain.value = 0.26;
-
-      const acousticConvolver = this.ctx.createConvolver();
-      acousticConvolver.buffer = this.createHallImpulse(this.ctx, 2.2, 2.7, true);
-
+      acousticDry.gain.value = 1.28;
       this.acousticBus.connect(acousticDry);
-      acousticDry.connect(this.limiter);
-      this.acousticBus.connect(acousticWet);
-      acousticWet.connect(acousticConvolver);
-      acousticConvolver.connect(this.limiter);
+      acousticDry.connect(eqLow);
 
-      // 기본값은 완전 Dry (Touch Pianist와 동일하게 화이트노이즈 합성 잔향 제거)
+      const acousticHallSend = this.ctx.createGain();
+      acousticHallSend.gain.value = 0.24;
+      this.acousticBus.connect(acousticHallSend);
+      acousticHallSend.connect(hallSendBus);
+
       this.reverbSend = this.ctx.createGain();
       this.reverbSend.gain.value = reverbWet;
       if (reverbWet > 0) {
-        const convolver = this.ctx.createConvolver();
-        convolver.buffer = this.createHallImpulse(this.ctx, 2.7, 2.9);
-        this.reverbSend.connect(convolver);
-        convolver.connect(this.limiter);
+        this.reverbSend.connect(hallSendBus);
       }
     }
 
@@ -239,13 +331,54 @@ export class BalladTouchEngine {
     return this.samples.size;
   }
 
-  /** 클래식 나일론 기타(MusyngKite) 멀티샘플 비동기 로드 + 메모리 캐싱 */
+  /** 스튜디오 멀티샘플 악기 로드 (smplr 실제 녹음 + MusyngKite SoundFont) + 메모리 캐싱 */
   async loadInstrumentSamples(
     mode: InstrumentSoundMode,
     baseUrl = "https://gleitz.github.io/midi-js-soundfonts/MusyngKite/",
   ): Promise<number> {
     if (mode === "piano") return this.samples.size;
     if (!this.ctx) await this.init();
+    if (!this.ctx) return 0;
+
+    // 1) High-fidelity studio multi-sampled instruments via smplr
+    if (
+      mode === "splendid_piano" ||
+      mode === "epiano" ||
+      mode === "vibraphone"
+    ) {
+      if (this.smplrReady.has(mode)) return 1;
+      let inst = this.smplrInstruments.get(mode);
+      if (!inst) {
+        const dest =
+          mode === "splendid_piano"
+            ? (this.dryBus ?? this.ctx.destination)
+            : (this.acousticBus ?? this.dryBus ?? this.ctx.destination);
+        if (mode === "splendid_piano") {
+          inst = SplendidGrandPiano(this.ctx, { destination: dest, volume: 112 });
+        } else if (mode === "epiano") {
+          inst = ElectricPiano(this.ctx, {
+            instrument: "WurlitzerEP200",
+            destination: dest,
+            volume: 108,
+          });
+        } else {
+          inst = Mallet(this.ctx, {
+            instrument: "Vibraphone - Soft Mallets",
+            destination: dest,
+            volume: 118,
+          });
+        }
+        this.smplrInstruments.set(mode, inst);
+      }
+      try {
+        await inst.ready;
+        this.smplrReady.add(mode);
+        return 1;
+      } catch {
+        // Fallback to MusyngKite if smplr CDN fails
+        this.smplrInstruments.delete(mode);
+      }
+    }
 
     const folder = SOUNDFONT_FOLDER_BY_MODE[mode];
     if (!folder) return 0;
@@ -325,12 +458,6 @@ export class BalladTouchEngine {
     }
   }
 
-  /** 듀오 스테이지에서 반대쪽 터치가 미스/동시터치 대기일 때 잠금을 되돌려 즉시 재입력을 허용 */
-  revertPointerLock(pointerId: number): void {
-    this.activePointers.delete(pointerId);
-    this.lastValidTouchMs = 0;
-  }
-
   /**
    * 단일 터치 잠금 판정:
    * 화면에 손이 하나라도 닿아 있으면 추가 손가락·양손·떨림 바운스를 전부 무시하고,
@@ -369,10 +496,7 @@ export class BalladTouchEngine {
     }
     this.lastValidTouchMs = nowMs;
 
-    // 터치 높낮이 강약 표현 (Touch Pianist 방식): 위쪽을 누를수록 밝고 또렷하게(1.18), 아래쪽은 부드럽게(0.78)
-    const normHeight = Math.max(0, Math.min(1, 1 - clientY / Math.max(1, window.innerHeight)));
-    const dynamicScale = 0.78 + normHeight * 0.4;
-    return { accepted: true, dynamicScale };
+    return { accepted: true, dynamicScale: 1.0 };
   }
 
   /** PointerEvent 오터치 방어 통과 시 다음 스텝 즉시 실행 */
@@ -527,6 +651,13 @@ export class BalladTouchEngine {
     const now = this.ctx?.currentTime ?? 0;
     this.cancelPendingFollowers(now);
     this.releaseAllActiveVoices(releaseMs, now);
+    for (const inst of this.smplrInstruments.values()) {
+      try {
+        inst.stop();
+      } catch {
+        // noop
+      }
+    }
     this.stopApplause(220);
   }
 
@@ -664,39 +795,6 @@ export class BalladTouchEngine {
     this.applauseSources = sources;
   }
 
-  /** 듀오 스테이지에서 반대쪽을 눌렀을 때 울리는 부드럽고 짧은 우드 톤 안내음 (놀라지 않는 저음 '톡') */
-  playSoftMissCue(): void {
-    if (!this.ctx || !this.limiter) return;
-    if (this.ctx.state === "suspended") {
-      void this.ctx.resume();
-    }
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(210, now);
-    osc.frequency.exponentialRampToValueAtTime(145, now + 0.085);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.16, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
-
-    osc.connect(gain);
-    gain.connect(this.limiter);
-    osc.start(now);
-    osc.stop(now + 0.12);
-    osc.onended = () => {
-      try {
-        osc.disconnect();
-        gain.disconnect();
-      } catch {
-        // noop
-      }
-    };
-  }
-
   /** 재생 중인 박수 소리를 부드럽게 페이드아웃 정지 */
   stopApplause(fadeMs = 240): void {
     if (!this.ctx) return;
@@ -744,6 +842,14 @@ export class BalladTouchEngine {
   }
 
   private releaseAllActiveVoices(releaseMs: number, now: number): void {
+    const activeSmplr = this.smplrInstruments.get(this.soundMode);
+    if (activeSmplr && this.smplrReady.has(this.soundMode)) {
+      try {
+        activeSmplr.stop({ time: now + Math.max(0.03, releaseMs / 1000) });
+      } catch {
+        // noop
+      }
+    }
     const releaseSec = Math.max(0.03, releaseMs / 1000);
     for (const voice of Array.from(this.activeVoices)) {
       if (voice.released || voice.startTime > now + 0.005) continue;
@@ -806,22 +912,68 @@ export class BalladTouchEngine {
   private scheduleNote(note: StepNote, startTime: number, _isMelodyLead = false): void {
     if (!this.ctx || !this.dryBus || !this.reverbSend) return;
 
-    this.duplicateNoteOff(note.midi, startTime);
-
     const mode = this.soundMode;
+
+    // In bass mode, keep notes naturally in warm acoustic bass register (E1..G3)
+    const playMidi =
+      mode === "bass"
+        ? note.midi > 58
+          ? ((note.midi - 36) % 12) + 36
+          : note.midi
+        : note.midi;
+
+    // Route studio smplr instruments when ready
+    const smplrInst = this.smplrInstruments.get(mode);
+    if (smplrInst && this.smplrReady.has(mode)) {
+      const vel = Math.max(0.08, Math.min(1, note.velocity));
+      const ringSec = note.holdUntilPedalReset
+        ? 5.5
+        : Math.max(0.55, Math.min(4.2, (note.durationMs / 1000) * 1.8));
+      try {
+        smplrInst.start({
+          note: playMidi,
+          velocity: Math.max(18, Math.min(127, Math.round(vel * 124))),
+          time: startTime,
+          duration: ringSec,
+        });
+        return;
+      } catch {
+        // Fall through to built-in sampler on unexpected error
+      }
+    }
+
+    this.duplicateNoteOff(playMidi, startTime);
+
     const customBank = mode !== "piano" ? this.instrumentBanks.get(mode) : undefined;
     const useCustomBank = Boolean(customBank && customBank.size > 0);
     const vel = Math.max(0.06, Math.min(1, note.velocity));
 
-    const gainMul = useCustomBank ? 1.52 : 1.0;
-    const maxPeak = useCustomBank ? 1.15 : 0.72;
+    const gainMul =
+      mode === "bass"
+        ? 1.15
+        : mode === "strings" || mode === "cello" || mode === "violin"
+          ? 1.18
+          : useCustomBank
+            ? 1.48
+            : 1.0;
+    const maxPeak =
+      mode === "bass"
+        ? 0.88
+        : mode === "strings" || mode === "cello" || mode === "violin"
+          ? 0.92
+          : useCustomBank
+            ? 1.12
+            : 0.72;
     const peakGain = Math.min(maxPeak, (0.05 + Math.pow(vel, 1.35) * 0.66) * gainMul);
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.value = !useCustomBank
-      ? 350 + Math.pow(vel, 2.72) * (13500 - 350)
-      : 1100 + Math.pow(vel, 1.8) * 12400;
+    filter.frequency.value =
+      mode === "bass"
+        ? 1350 + Math.pow(vel, 1.4) * 1850
+        : !useCustomBank
+          ? 350 + Math.pow(vel, 2.72) * (13500 - 350)
+          : 1100 + Math.pow(vel, 1.8) * 12400;
     filter.Q.value = 0.4;
 
     const gain = this.ctx.createGain();
@@ -833,7 +985,10 @@ export class BalladTouchEngine {
         ? this.ctx.createStereoPanner()
         : null;
     if (panner) {
-      const panVal = Math.max(-0.48, Math.min(0.48, ((note.midi - 60) / 36) * 0.48));
+      const panVal =
+        mode === "bass"
+          ? 0
+          : Math.max(-0.48, Math.min(0.48, ((playMidi - 60) / 36) * 0.48));
       panner.pan.value = panVal;
       filter.connect(gain);
       gain.connect(panner);
@@ -846,7 +1001,7 @@ export class BalladTouchEngine {
     }
 
     const nearest = this.findNearestSampleFrom(
-      note.midi,
+      playMidi,
       useCustomBank && customBank ? customBank : this.samples,
     );
     let source: AudioBufferSourceNode | OscillatorNode;
@@ -860,7 +1015,7 @@ export class BalladTouchEngine {
     } else {
       const osc = this.ctx.createOscillator();
       osc.type = "triangle";
-      osc.frequency.value = 440 * Math.pow(2, (note.midi - 69) / 12);
+      osc.frequency.value = 440 * Math.pow(2, (playMidi - 69) / 12);
       osc.connect(filter);
       source = osc;
     }
