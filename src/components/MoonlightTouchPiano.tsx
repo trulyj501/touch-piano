@@ -3,16 +3,13 @@ import {
   BarChart3,
   Columns2,
   Disc3,
-  Download,
   Music,
   Pause,
   Play,
   RotateCcw,
   Settings,
   SkipForward,
-  Square,
   Upload,
-  Video,
   Volume2,
   X,
 } from "lucide-react";
@@ -518,41 +515,17 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const isAutoPlayingRef = useRef(false);
   isAutoPlayingRef.current = isAutoPlaying;
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSec, setRecordingSec] = useState(0);
-  const [recordedVideo, setRecordedVideo] = useState<{ url: string; filename: string } | null>(
-    null,
-  );
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
-  const recordAutoStopTimerRef = useRef<number | null>(null);
-  const recordedUrlRef = useRef<string | null>(null);
   const stageOverlayRef = useRef<{
-    isRecording: boolean;
     activeSongMeta: { composer: string; title: string };
-    activeSongLabel: string;
     activeAmazingGraceLyric: {
       isPrelude: boolean;
       sung: string;
       rest: string;
       nextLine: string | null;
     } | null;
-    tempoZone: "slow" | "steady" | "fast";
-    currentStepIdx: number;
-    totalSteps: number;
-    showFinaleCard: boolean;
-    finaleStats: { elapsedSec: number; steps: number };
   }>({
-    isRecording: false,
     activeSongMeta: { composer: "", title: "" },
-    activeSongLabel: "",
     activeAmazingGraceLyric: null,
-    tempoZone: "steady",
-    currentStepIdx: 0,
-    totalSteps: 1,
-    showFinaleCard: false,
-    finaleStats: { elapsedSec: 0, steps: 0 },
   });
   const [showSettings, setShowSettings] = useState(false);
   const [cooldownMs, setCooldownMs] = useState(120);
@@ -1283,18 +1256,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         finaleTimerRef.current = window.setTimeout(() => {
           setShowFinaleCard(true);
         }, 1500);
-
-        // If currently recording, capture 3.5s of the finale spotlight + applause, then finish cleanly
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-          if (recordAutoStopTimerRef.current !== null) {
-            window.clearTimeout(recordAutoStopTimerRef.current);
-          }
-          recordAutoStopTimerRef.current = window.setTimeout(() => {
-            if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-              mediaRecorderRef.current.stop();
-            }
-          }, 3500);
-        }
       },
       onFollowerPlay: (stepIndex, fIdx) => {
         const st = perfRef.current;
@@ -2456,133 +2417,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
 
       ctx.restore();
 
-      // 7) Full-Stage Typography Compositing onto Canvas during Recording
-      // (So the saved .mp4/.webm video captures lyrics, expression markings, song title, and 100% Curtain Call!)
-      const ov = stageOverlayRef.current;
-      if (ov.isRecording) {
-        const serifFont = '"Cormorant Garamond", "Gowun Batang", "AppleMyungjo", Georgia, serif';
-        ctx.save();
-        ctx.globalCompositeOperation = "source-over";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-
-        if (!st.isCompleted) {
-          if (ov.activeAmazingGraceLyric) {
-            // Amazing Grace synced Korean lyrics at top of stage
-            const lyr = ov.activeAmazingGraceLyric;
-            const fullLine = lyr.sung + lyr.rest;
-            const fontSize = w < 640 ? 24 : 34;
-            ctx.font = `400 ${fontSize}px ${serifFont}`;
-            const fullW = ctx.measureText(fullLine).width;
-            const startX = w * 0.5 - fullW * 0.5;
-            const yMain = w < 640 ? 84 : 96;
-
-            ctx.textAlign = "left";
-            ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
-            ctx.shadowBlur = 12;
-            if (lyr.sung) {
-              ctx.fillStyle = "#f7ecd2";
-              ctx.fillText(lyr.sung, startX, yMain);
-            }
-            if (lyr.rest) {
-              const sungW = lyr.sung ? ctx.measureText(lyr.sung).width : 0;
-              ctx.fillStyle = "rgba(212, 226, 232, 0.45)";
-              ctx.fillText(lyr.rest, startX + sungW, yMain);
-            }
-            ctx.shadowBlur = 0;
-            ctx.textAlign = "center";
-
-            if (lyr.nextLine) {
-              ctx.font = `400 ${w < 640 ? 14 : 16}px ${serifFont}`;
-              ctx.fillStyle = "rgba(212, 226, 232, 0.40)";
-              ctx.fillText(lyr.nextLine, w * 0.5, yMain + 32);
-            }
-          } else {
-            // Classical sheet-music expression marking at top of stage
-            const exprLabel =
-              ov.currentStepIdx === 0
-                ? "Prelude"
-                : ov.tempoZone === "fast"
-                  ? "Allegro"
-                  : ov.tempoZone === "slow"
-                    ? "Adagio"
-                    : "Moderato";
-            const exprSub =
-              ov.currentStepIdx === 0
-                ? "아무 키나 화면을 눌러 첫 음을 열어보세요"
-                : ov.tempoZone === "fast"
-                  ? "경쾌하고 생동감 있게 이어 쳐보세요"
-                  : ov.tempoZone === "slow"
-                    ? "여운을 느끼며 천천히 숨을 골라보세요"
-                    : "편안한 정박으로 이어가 보세요";
-            const accentColor =
-              ov.currentStepIdx === 0
-                ? "rgba(216, 192, 138, 0.85)"
-                : ov.tempoZone === "fast"
-                  ? "rgba(253, 230, 138, 0.92)"
-                  : ov.tempoZone === "slow"
-                    ? "rgba(199, 210, 254, 0.88)"
-                    : "rgba(207, 250, 254, 0.72)";
-
-            ctx.font = `italic 400 14px ${serifFont}`;
-            ctx.fillStyle = accentColor;
-            ctx.fillText(`—   ${exprLabel}   —`, w * 0.5, 76);
-
-            ctx.font = `400 15px ${serifFont}`;
-            ctx.fillStyle =
-              ov.tempoZone === "fast"
-                ? "rgba(245, 219, 176, 0.92)"
-                : ov.tempoZone === "slow"
-                  ? "rgba(206, 218, 246, 0.88)"
-                  : "rgba(216, 234, 238, 0.78)";
-            ctx.fillText(exprSub, w * 0.5, 100);
-          }
-
-          // Bottom song title & progress
-          const pct = Math.min(100, Math.round((ov.currentStepIdx / Math.max(1, ov.totalSteps)) * 100));
-          ctx.font = `400 12px ${serifFont}`;
-          ctx.fillStyle = "rgba(207, 250, 254, 0.58)";
-          ctx.fillText(`${ov.activeSongLabel}  ·  ${pct}%`, w * 0.5, h - 18);
-        } else if (finaleExpand > 0.25) {
-          // 100% Classical Recital Curtain Call directly on canvas for recorded video
-          const fadeIn = Math.min(1, (finaleExpand - 0.25) / 0.75);
-          const scrimGrad = ctx.createLinearGradient(0, h * 0.45, 0, h);
-          scrimGrad.addColorStop(0, "rgba(3, 6, 8, 0)");
-          scrimGrad.addColorStop(0.5, `rgba(4, 9, 13, ${0.72 * fadeIn})`);
-          scrimGrad.addColorStop(1, `rgba(3, 6, 8, ${0.94 * fadeIn})`);
-          ctx.fillStyle = scrimGrad;
-          ctx.fillRect(0, h * 0.45, w, h * 0.55);
-
-          ctx.globalAlpha = fadeIn;
-          const baseY = h * 0.56;
-          ctx.font = `italic 400 14px ${serifFont}`;
-          ctx.fillStyle = "rgba(216, 192, 138, 0.85)";
-          ctx.fillText("—   Fine   —", w * 0.5, baseY);
-
-          ctx.font = `400 14px ${serifFont}`;
-          ctx.fillStyle = "rgba(216, 192, 138, 0.92)";
-          ctx.fillText(ov.activeSongMeta.composer.toUpperCase(), w * 0.5, baseY + 28);
-
-          ctx.font = `400 ${w < 640 ? 28 : 42}px ${serifFont}`;
-          ctx.fillStyle = "#f6efe2";
-          ctx.fillText(ov.activeSongMeta.title, w * 0.5, baseY + 68);
-
-          ctx.font = `400 16px ${serifFont}`;
-          ctx.fillStyle = "rgba(232, 222, 200, 0.75)";
-          ctx.fillText("오늘의 연주가 아름답게 마무리되었습니다", w * 0.5, baseY + 108);
-
-          ctx.font = `400 13px ${serifFont}`;
-          ctx.fillStyle = "rgba(216, 192, 138, 0.80)";
-          ctx.fillText(
-            `연주 시간 ${formatDurationKorean(ov.finaleStats.elapsedSec)}   |   완주한 음표 ${ov.finaleStats.steps}음`,
-            w * 0.5,
-            baseY + 142,
-          );
-        }
-
-        ctx.restore();
-      }
-
       rafId = requestAnimationFrame(render);
     };
 
@@ -2600,126 +2434,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         setSampleProgress({ loaded, total });
       });
     }
-  };
-
-  useEffect(() => {
-    return () => {
-      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
-      if (recordAutoStopTimerRef.current !== null) window.clearTimeout(recordAutoStopTimerRef.current);
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-        try {
-          mediaRecorderRef.current.stop();
-        } catch {
-          // noop
-        }
-      }
-      if (recordedUrlRef.current) {
-        URL.revokeObjectURL(recordedUrlRef.current);
-      }
-    };
-  }, []);
-
-  const triggerDownloadUrl = (url: string, filename: string) => {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  };
-
-  const formatRecordClock = (sec: number): string => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  };
-
-  const handleToggleRecord = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-
-    // Stop active recording
-    if (isRecording) {
-      if (recordAutoStopTimerRef.current !== null) {
-        window.clearTimeout(recordAutoStopTimerRef.current);
-        recordAutoStopTimerRef.current = null;
-      }
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-        mediaRecorderRef.current.stop();
-      }
-      return;
-    }
-
-    // Start new recording (60fps Canvas + Master Stereo Web Audio)
-    const canvas = canvasRef.current;
-    if (!canvas || typeof MediaRecorder === "undefined") return;
-
-    await ensureAudioReady();
-    const audioStream = engineRef.current?.getAudioStream() ?? null;
-    const videoStream = canvas.captureStream(60);
-    const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-    if (audioStream) {
-      combinedTracks.push(...audioStream.getAudioTracks());
-    }
-    const combinedStream = new MediaStream(combinedTracks);
-
-    const mimeCandidates = [
-      "video/mp4;codecs=avc1,mp4a.40.2",
-      "video/mp4",
-      "video/webm;codecs=vp9,opus",
-      "video/webm;codecs=vp8,opus",
-      "video/webm",
-    ];
-    const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
-    const ext = chosenMime.startsWith("video/mp4") ? "mp4" : "webm";
-
-    const safeName = activeSongMeta.title
-      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-      .trim()
-      .replace(/\s+/g, "_") || "touch_piano";
-    const filename = `${safeName}_연주영상.${ext}`;
-
-    recordChunksRef.current = [];
-    const recorder = new MediaRecorder(combinedStream, {
-      ...(chosenMime ? { mimeType: chosenMime } : {}),
-      videoBitsPerSecond: 5_000_000,
-      audioBitsPerSecond: 192_000,
-    });
-
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) {
-        recordChunksRef.current.push(ev.data);
-      }
-    };
-
-    recorder.onstop = () => {
-      if (recordTimerRef.current !== null) {
-        window.clearInterval(recordTimerRef.current);
-        recordTimerRef.current = null;
-      }
-      setIsRecording(false);
-      videoStream.getTracks().forEach((t) => t.stop());
-
-      if (recordChunksRef.current.length === 0) return;
-      const blob = new Blob(recordChunksRef.current, {
-        type: chosenMime || "video/webm",
-      });
-      if (recordedUrlRef.current) {
-        URL.revokeObjectURL(recordedUrlRef.current);
-      }
-      const url = URL.createObjectURL(blob);
-      recordedUrlRef.current = url;
-      setRecordedVideo({ url, filename });
-      triggerDownloadUrl(url, filename);
-    };
-
-    mediaRecorderRef.current = recorder;
-    recorder.start(250);
-    setIsRecording(true);
-    setRecordingSec(0);
-    if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
-    recordTimerRef.current = window.setInterval(() => {
-      setRecordingSec((prev) => prev + 1);
-    }, 1000);
   };
 
   const stopAutoPlay = () => {
@@ -2966,15 +2680,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   visualThemeRef.current = visualTheme;
 
   stageOverlayRef.current = {
-    isRecording,
     activeSongMeta,
-    activeSongLabel,
     activeAmazingGraceLyric,
-    tempoZone,
-    currentStepIdx,
-    totalSteps,
-    showFinaleCard,
-    finaleStats,
   };
 
   return (
@@ -3132,43 +2839,6 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
 
           <button
             type="button"
-            onClick={handleToggleRecord}
-            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:gap-1.5 sm:px-3.5 sm:text-xs ${isRecording
-                ? "border border-rose-400/60 bg-rose-500/85 text-white shadow-[0_0_18px_rgba(244,63,94,0.35)]"
-                : "border border-cyan-400/20 bg-[#041822]/75 text-cyan-50 hover:bg-[#082c3d]"
-              }`}
-            title="내 연주 화면과 피아노 소리를 영상으로 녹화"
-          >
-            {isRecording ? (
-              <>
-                <Square className="h-3 w-3 fill-current" />
-                <span className="font-mono">{formatRecordClock(recordingSec)}</span>
-              </>
-            ) : (
-              <>
-                <Video className="h-3.5 w-3.5 text-rose-300" />
-                <span>녹화</span>
-              </>
-            )}
-          </button>
-
-          {recordedVideo && !isRecording && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                triggerDownloadUrl(recordedVideo.url, recordedVideo.filename);
-              }}
-              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#d8c08a]/40 bg-[#d8c08a]/15 px-3 py-1.5 text-xs font-medium text-[#f3ead3] backdrop-blur-md transition hover:bg-[#d8c08a]/25 sm:inline-flex"
-              title="방금 녹화한 연주 영상 다시 저장"
-            >
-              <Download className="h-3.5 w-3.5 text-[#d8c08a]" />
-              <span>영상 저장</span>
-            </button>
-          )}
-
-          <button
-            type="button"
             onClick={handleToggleAutoPlay}
             className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-semibold backdrop-blur-md transition sm:min-h-0 sm:gap-1.5 sm:px-3.5 sm:text-xs ${isAutoPlaying
                 ? "bg-lime-300 text-slate-950"
@@ -3176,13 +2846,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
               }`}
           >
             {isAutoPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {isAutoPlaying ? (
-              "정지"
-            ) : (
-              <span>
-                자동<span className="hidden sm:inline"> 연주</span>
-              </span>
-            )}
+            {isAutoPlaying ? "정지" : "미리듣기"}
           </button>
 
           <button
@@ -3221,8 +2885,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         </div>
       </header>
 
-      {/* Classical Sheet-Music Expression Marking (hidden during recording since canvas composites it directly) */}
-      {!isCompleted && !activeAmazingGraceLyric && !isRecording && (
+      {/* Classical Sheet-Music Expression Marking */}
+      {!isCompleted && !activeAmazingGraceLyric && (
         <div className="pointer-events-none fixed inset-x-0 top-[116px] z-10 flex flex-col items-center px-4 text-center transition-all duration-700 sm:top-16">
           <div className="flex items-center gap-3.5">
             <span
@@ -3373,8 +3037,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         </div>
       )}
 
-      {/* Classical Concert-Hall Curtain Call (buttons stay interactive; text deferred to canvas while recording) */}
-      {isCompleted && showFinaleCard && !isRecording && (
+      {/* Classical Concert-Hall Curtain Call */}
+      {isCompleted && showFinaleCard && (
         <div
           data-hud="true"
           className="animate-recital-reveal fixed inset-x-0 bottom-0 z-30 flex flex-col items-center justify-end bg-gradient-to-t from-[#030608]/95 via-[#04090d]/82 to-transparent px-6 pb-10 pt-24 text-center sm:pb-14 sm:pt-32"
@@ -3438,25 +3102,12 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
                 <span>다음 곡 연주하기</span>
               </button>
             </div>
-
-            {recordedVideo && (
-              <div className="mt-4 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => triggerDownloadUrl(recordedVideo.url, recordedVideo.filename)}
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-[#d8c08a]/45 bg-[#d8c08a]/15 px-6 text-sm font-medium tracking-wide text-[#f6efe2] backdrop-blur-md transition hover:bg-[#d8c08a]/25"
-                >
-                  <Download className="h-4 w-4 text-[#d8c08a]" />
-                  <span>방금 연주 영상 다시 저장하기</span>
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
 
-      {/* Concert-Hall Sing-Along Lyrics (deferred to canvas while recording so lyrics appear in the saved video!) */}
-      {activeAmazingGraceLyric && !isRecording && (
+      {/* Concert-Hall Sing-Along Lyrics */}
+      {activeAmazingGraceLyric && (
         <div className="pointer-events-none fixed inset-x-0 top-[116px] z-10 flex flex-col items-center px-6 text-center transition-all duration-500 sm:top-[72px]">
           <p className="font-recital text-2xl font-normal tracking-wider drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)] sm:text-4xl">
             <span className="text-[#f7ecd2]">{activeAmazingGraceLyric.sung}</span>
@@ -3471,7 +3122,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
       )}
 
       {/* Minimal Bottom Song Label (quietly sits below the Live Mini-Score during play) */}
-      {!isCompleted && !isRecording && (
+      {!isCompleted && (
         <footer className="pointer-events-none fixed inset-x-0 bottom-3 z-10 flex items-center justify-center px-4">
           <div className="inline-flex items-center gap-2 text-[11px] text-cyan-100/72">
             <Music className="h-3 w-3 text-lime-300/80" />
