@@ -1,5 +1,4 @@
 import {
-  ElectricPiano,
   Mallet,
   Reverb,
   SplendidGrandPiano,
@@ -42,11 +41,13 @@ export type InstrumentSoundMode =
   | "vibraphone"
   | "marimba"
   | "celesta"
-  | "epiano"
   | "strings"
-  | "pizzicato"
   | "cello"
-  | "violin";
+  | "violin"
+  | "alto_sax"
+  | "tenor_sax"
+  | "soprano_sax"
+  | "baritone_sax";
 
 export interface BalladEngineCallbacks {
   onAnchorPlay?: (step: MusicStep, index: number, total: number) => void;
@@ -91,11 +92,13 @@ const SOUNDFONT_FOLDER_BY_MODE: Partial<Record<InstrumentSoundMode, string>> = {
   vibraphone: "vibraphone-mp3",
   marimba: "marimba-mp3",
   celesta: "celesta-mp3",
-  epiano: "electric_piano_1-mp3",
   strings: "string_ensemble_1-mp3",
-  pizzicato: "pizzicato_strings-mp3",
   cello: "cello-mp3",
   violin: "violin-mp3",
+  alto_sax: "alto_sax-mp3",
+  tenor_sax: "tenor_sax-mp3",
+  soprano_sax: "soprano_sax-mp3",
+  baritone_sax: "baritone_sax-mp3",
 };
 
 export class BalladTouchEngine {
@@ -125,18 +128,13 @@ export class BalladTouchEngine {
   private applauseMasterGain: GainNode | null = null;
   private applauseSources: AudioBufferSourceNode[] = [];
 
-  // 오터치 방어 기본값 (단일 터치 잠금)
-  private cooldownMs = 120;
+  // 오터치 방어 기본값 (단일 터치 잠금 + 빠른 연타 응답 유지)
+  private cooldownMs = 45;
   private edgeSafeZonePx = 32;
   private activePointers = new Set<number>();
   private lastAllReleasedMs = 0;
   private lastValidTouchMs = 0;
   private lastStepTriggerMs = 0;
-
-  // 스마트 박자 쿠션 (Magnetic Rhythm Buffer): 박자 곡에서 너무 이른 연타를 버리지 않고 최적 박자에 자동 정렬
-  private smartRhythmCushion = false;
-  private lastStepExpectedDtMs = 0;
-  private pendingBufferTimer: number | null = null;
 
   constructor(callbacks: BalladEngineCallbacks = {}) {
     this.callbacks = callbacks;
@@ -341,11 +339,7 @@ export class BalladTouchEngine {
     if (!this.ctx) return 0;
 
     // 1) High-fidelity studio multi-sampled instruments via smplr
-    if (
-      mode === "splendid_piano" ||
-      mode === "epiano" ||
-      mode === "vibraphone"
-    ) {
+    if (mode === "splendid_piano" || mode === "vibraphone") {
       if (this.smplrReady.has(mode)) return 1;
       let inst = this.smplrInstruments.get(mode);
       if (!inst) {
@@ -355,12 +349,6 @@ export class BalladTouchEngine {
             : (this.acousticBus ?? this.dryBus ?? this.ctx.destination);
         if (mode === "splendid_piano") {
           inst = SplendidGrandPiano(this.ctx, { destination: dest, volume: 112 });
-        } else if (mode === "epiano") {
-          inst = ElectricPiano(this.ctx, {
-            instrument: "WurlitzerEP200",
-            destination: dest,
-            volume: 108,
-          });
         } else {
           inst = Mallet(this.ctx, {
             instrument: "Vibraphone - Soft Mallets",
@@ -418,24 +406,14 @@ export class BalladTouchEngine {
 
   loadPayload(
     payload: BalladStepsPayload,
-    options?: { loop?: boolean; smartRhythmCushion?: boolean },
+    options?: { loop?: boolean },
   ): void {
     this.stopAll(120);
     this.steps = payload.steps ?? [];
     this.currentIndex = 0;
     this.defaultPedalReleaseMs = payload.profile === "ballad_arp" ? 130 : 90;
     this.loop = options?.loop ?? true;
-    this.smartRhythmCushion = options?.smartRhythmCushion ?? false;
-    this.lastStepExpectedDtMs = 0;
     this.lastStepTriggerMs = 0;
-  }
-
-  setSmartRhythmCushion(enabled: boolean): void {
-    this.smartRhythmCushion = enabled;
-    if (!enabled && this.pendingBufferTimer !== null) {
-      window.clearTimeout(this.pendingBufferTimer);
-      this.pendingBufferTimer = null;
-    }
   }
 
   updateGuard(config: { cooldownMs?: number; edgeSafeZonePx?: number }): void {
@@ -507,38 +485,10 @@ export class BalladTouchEngine {
   }
 
   /** 키보드 입력이나 자동 연주에서 직접 호출 가능 */
-  triggerNextStep(overrideDynamicScale?: number, bypassCushion = false): boolean {
+  triggerNextStep(overrideDynamicScale?: number): boolean {
     if (!this.ctx || this.steps.length === 0) return false;
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
-    }
-
-    // 스마트 박자 쿠션: 진짜 긴 음(620ms 이상, 2분음표·프레이즈 끝) 직후에만 부드럽게 보호하고,
-    // 일반·빠른 음표(620ms 미만)는 모든 곡에서 0ms 지연으로 즉시 반응!
-    if (
-      this.smartRhythmCushion &&
-      !bypassCushion &&
-      this.lastStepTriggerMs > 0 &&
-      this.lastStepExpectedDtMs >= 620 &&
-      this.currentIndex < this.steps.length
-    ) {
-      const elapsedMs = performance.now() - this.lastStepTriggerMs;
-      const minWaitMs = Math.min(340, Math.max(150, Math.round(this.lastStepExpectedDtMs * 0.48)));
-      if (elapsedMs < minWaitMs) {
-        if (this.pendingBufferTimer === null) {
-          const remainMs = Math.max(12, Math.round(minWaitMs - elapsedMs));
-          this.pendingBufferTimer = window.setTimeout(() => {
-            this.pendingBufferTimer = null;
-            this.triggerNextStep(overrideDynamicScale, true);
-          }, remainMs);
-        }
-        return true;
-      }
-    }
-
-    if (this.pendingBufferTimer !== null) {
-      window.clearTimeout(this.pendingBufferTimer);
-      this.pendingBufferTimer = null;
     }
 
     const now = this.ctx.currentTime;
@@ -567,30 +517,64 @@ export class BalladTouchEngine {
 
     const step = this.steps[this.currentIndex];
     const playedIndex = this.currentIndex;
-    const nextStep =
-      playedIndex + 1 < this.steps.length ? this.steps[playedIndex + 1] : null;
-    this.lastStepExpectedDtMs =
-      typeof step.timeMs === "number" && typeof nextStep?.timeMs === "number"
-        ? Math.max(180, nextStep.timeMs - step.timeMs)
-        : 380;
 
     // 2) 하프 페달 정리: 피아노 보이스만 페이드아웃, 리버브 잔향은 그대로 유지
-    if (step.pedalReset) {
+    // 지속음·단선 악기(색소폰·바이올린·첼로·스트링 앙상블·베이스)는 매 스텝 자연스럽게 직전 음을 정리해 뭉개짐 방지
+    const saxMode = this.isSaxMode();
+    const soloLeadMode = this.isSoloLeadMode();
+    const bassMode = this.soundMode === "bass";
+    const stepReleaseMs = saxMode
+      ? 90
+      : bassMode
+        ? 110
+        : this.soundMode === "violin"
+          ? 130
+          : this.soundMode === "cello"
+            ? 140
+            : this.soundMode === "strings"
+              ? 180
+              : 0;
+
+    if (stepReleaseMs > 0) {
+      this.releaseAllActiveVoices(stepReleaseMs, now);
+    } else if (step.pedalReset) {
       const releaseMs = step.pedalReleaseMs > 0 ? step.pedalReleaseMs : this.defaultPedalReleaseMs;
       this.releaseAllActiveVoices(releaseMs, now);
     }
 
     // 3) Anchor 화음 즉시 재생 (Touch Pianist처럼 최고음 0ms, 나머지 0~24ms 미세 휴머나이즈)
+    // - 색소폰·바이올린·첼로: 솔로 단선 악기이므로 최고음(멜로디) 1음만 깔끔하게 연주
+    // - 프렛리스 베이스: 최저음(베이스 라인) 1음만 단선 연주
     const sortedAnchor = [...step.anchor.notes].sort((a, b) => a.midi - b.midi);
     const lastIdx = sortedAnchor.length - 1;
-    sortedAnchor.forEach((note, idx) => {
-      const microSpread = idx === lastIdx ? 0 : Math.random() * 0.022;
-      this.scheduleNote(
-        { ...note, velocity: Math.min(1, note.velocity * dynamicScale) },
-        now + microSpread,
-        idx === lastIdx,
-      );
-    });
+    if (soloLeadMode) {
+      const lead = sortedAnchor[lastIdx];
+      if (lead) {
+        this.scheduleNote(
+          { ...lead, velocity: Math.min(1, lead.velocity * dynamicScale) },
+          now,
+          true,
+        );
+      }
+    } else if (bassMode) {
+      const root = sortedAnchor[0];
+      if (root) {
+        this.scheduleNote(
+          { ...root, velocity: Math.min(1, root.velocity * dynamicScale) },
+          now,
+          true,
+        );
+      }
+    } else {
+      sortedAnchor.forEach((note, idx) => {
+        const microSpread = idx === lastIdx ? 0 : Math.random() * 0.022;
+        this.scheduleNote(
+          { ...note, velocity: Math.min(1, note.velocity * dynamicScale) },
+          now + microSpread,
+          idx === lastIdx,
+        );
+      });
+    }
     this.callbacks.onAnchorPlay?.(step, playedIndex, this.steps.length);
 
     // 4) Followers는 원곡 offsetMs 그대로 AudioContext 클럭에 예약
@@ -598,13 +582,33 @@ export class BalladTouchEngine {
       const startTime = now + Math.max(0.01, follower.offsetMs / 1000);
       const sortedFol = [...follower.notes].sort((a, b) => a.midi - b.midi);
       const lastFolIdx = sortedFol.length - 1;
-      sortedFol.forEach((note, nIdx) => {
-        this.scheduleNote(
-          { ...note, velocity: Math.min(1, note.velocity * dynamicScale) },
-          startTime,
-          nIdx === lastFolIdx,
-        );
-      });
+      if (soloLeadMode) {
+        const lead = sortedFol[lastFolIdx];
+        if (lead) {
+          this.scheduleNote(
+            { ...lead, velocity: Math.min(1, lead.velocity * dynamicScale) },
+            startTime,
+            true,
+          );
+        }
+      } else if (bassMode) {
+        const root = sortedFol[0];
+        if (root) {
+          this.scheduleNote(
+            { ...root, velocity: Math.min(1, root.velocity * dynamicScale) },
+            startTime,
+            true,
+          );
+        }
+      } else {
+        sortedFol.forEach((note, nIdx) => {
+          this.scheduleNote(
+            { ...note, velocity: Math.min(1, note.velocity * dynamicScale) },
+            startTime,
+            nIdx === lastFolIdx,
+          );
+        });
+      }
 
       if (this.callbacks.onFollowerPlay) {
         const timerId = window.setTimeout(() => {
@@ -642,12 +646,7 @@ export class BalladTouchEngine {
   }
 
   stopAll(releaseMs = 150): void {
-    if (this.pendingBufferTimer !== null) {
-      window.clearTimeout(this.pendingBufferTimer);
-      this.pendingBufferTimer = null;
-    }
     this.lastStepTriggerMs = 0;
-    this.lastStepExpectedDtMs = 0;
     const now = this.ctx?.currentTime ?? 0;
     this.cancelPendingFollowers(now);
     this.releaseAllActiveVoices(releaseMs, now);
@@ -909,18 +908,34 @@ export class BalladTouchEngine {
     }
   }
 
+  private isSaxMode(mode: InstrumentSoundMode = this.soundMode): boolean {
+    return (
+      mode === "alto_sax" ||
+      mode === "tenor_sax" ||
+      mode === "soprano_sax" ||
+      mode === "baritone_sax"
+    );
+  }
+
+  private isSoloLeadMode(mode: InstrumentSoundMode = this.soundMode): boolean {
+    return this.isSaxMode(mode) || mode === "violin" || mode === "cello";
+  }
+
   private scheduleNote(note: StepNote, startTime: number, _isMelodyLead = false): void {
     if (!this.ctx || !this.dryBus || !this.reverbSend) return;
 
     const mode = this.soundMode;
 
-    // In bass mode, keep notes naturally in warm acoustic bass register (E1..G3)
+    // - Bass: keep notes naturally in warm acoustic bass register (E1..G3)
+    // - Cello: transpose melodies above A4 (69) down an octave into rich cello range
     const playMidi =
       mode === "bass"
         ? note.midi > 58
           ? ((note.midi - 36) % 12) + 36
           : note.midi
-        : note.midi;
+        : mode === "cello" && note.midi > 69
+          ? note.midi - 12
+          : note.midi;
 
     // Route studio smplr instruments when ready
     const smplrInst = this.smplrInstruments.get(mode);
@@ -948,22 +963,33 @@ export class BalladTouchEngine {
     const useCustomBank = Boolean(customBank && customBank.size > 0);
     const vel = Math.max(0.06, Math.min(1, note.velocity));
 
+    const isSax = this.isSaxMode(mode);
+    const isSoloString = mode === "violin" || mode === "cello";
+
     const gainMul =
       mode === "bass"
         ? 1.15
-        : mode === "strings" || mode === "cello" || mode === "violin"
-          ? 1.18
-          : useCustomBank
-            ? 1.48
-            : 1.0;
+        : isSax
+          ? 0.98
+          : isSoloString
+            ? 1.04
+            : mode === "strings"
+              ? 1.06
+              : useCustomBank
+                ? 1.48
+                : 1.0;
     const maxPeak =
       mode === "bass"
         ? 0.88
-        : mode === "strings" || mode === "cello" || mode === "violin"
-          ? 0.92
-          : useCustomBank
-            ? 1.12
-            : 0.72;
+        : isSax
+          ? 0.78
+          : isSoloString
+            ? 0.82
+            : mode === "strings"
+              ? 0.84
+              : useCustomBank
+                ? 1.12
+                : 0.72;
     const peakGain = Math.min(maxPeak, (0.05 + Math.pow(vel, 1.35) * 0.66) * gainMul);
 
     const filter = this.ctx.createBiquadFilter();
@@ -971,15 +997,25 @@ export class BalladTouchEngine {
     filter.frequency.value =
       mode === "bass"
         ? 1350 + Math.pow(vel, 1.4) * 1850
-        : !useCustomBank
-          ? 350 + Math.pow(vel, 2.72) * (13500 - 350)
-          : 1100 + Math.pow(vel, 1.8) * 12400;
+        : isSax
+          ? 1400 + Math.pow(vel, 1.5) * 4400
+          : mode === "violin"
+            ? 1600 + Math.pow(vel, 1.5) * 5200
+            : mode === "cello"
+              ? 1300 + Math.pow(vel, 1.5) * 3800
+              : !useCustomBank
+                ? 350 + Math.pow(vel, 2.72) * (13500 - 350)
+                : 1100 + Math.pow(vel, 1.8) * 12400;
     filter.Q.value = 0.4;
 
     const gain = this.ctx.createGain();
     gain.gain.value = 0.0001;
 
-    const targetBus = useCustomBank && this.acousticBus ? this.acousticBus : this.dryBus;
+    // 솔로 관·현악기(색소폰·바이올린·첼로)는 과한 홀 잔향을 피하고 또렷한 dryBus 사용
+    const targetBus =
+      useCustomBank && !isSax && !isSoloString && this.acousticBus
+        ? this.acousticBus
+        : this.dryBus;
     const panner =
       typeof this.ctx.createStereoPanner === "function"
         ? this.ctx.createStereoPanner()
@@ -1020,19 +1056,31 @@ export class BalladTouchEngine {
       source = osc;
     }
 
-    const attackEnd = startTime + 0.004;
+    const attackSec = isSax ? 0.018 : isSoloString ? 0.022 : mode === "strings" ? 0.03 : 0.004;
+    const attackEnd = startTime + attackSec;
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, attackEnd);
 
     let stopAt: number;
     if (nearest) {
       const sampleNaturalDur = nearest.buffer.duration / nearest.rate;
-      const desiredRing = note.holdUntilPedalReset
-        ? 8.0
-        : Math.max(2.4, Math.min(5.8, (note.durationMs / 1000) * 2.4));
-      const ringSec = Math.max(0.5, Math.min(sampleNaturalDur, desiredRing));
+      const desiredRing = isSax
+        ? Math.max(0.45, Math.min(1.65, (note.durationMs / 1000) * 1.15))
+        : mode === "violin"
+          ? Math.max(0.55, Math.min(2.0, (note.durationMs / 1000) * 1.25))
+          : mode === "cello"
+            ? Math.max(0.6, Math.min(2.2, (note.durationMs / 1000) * 1.3))
+            : mode === "strings"
+              ? Math.max(1.1, Math.min(2.8, (note.durationMs / 1000) * 1.5))
+              : mode === "bass"
+                ? Math.max(0.6, Math.min(2.4, (note.durationMs / 1000) * 1.4))
+                : note.holdUntilPedalReset
+                  ? 8.0
+                  : Math.max(2.4, Math.min(5.8, (note.durationMs / 1000) * 2.4));
+      const ringSec = Math.max(0.4, Math.min(sampleNaturalDur, desiredRing));
       stopAt = startTime + ringSec;
-      const tailFadeStart = Math.max(attackEnd + 0.05, stopAt - 0.35);
+      const tailFadeSec = isSax ? 0.22 : isSoloString ? 0.26 : mode === "strings" ? 0.32 : 0.35;
+      const tailFadeStart = Math.max(attackEnd + 0.05, stopAt - tailFadeSec);
       gain.gain.setValueAtTime(peakGain, tailFadeStart);
       gain.gain.linearRampToValueAtTime(0.0001, stopAt);
     } else if (note.holdUntilPedalReset) {
