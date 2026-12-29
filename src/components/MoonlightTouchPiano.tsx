@@ -538,6 +538,11 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const [loadingSong, setLoadingSong] = useState(false);
 
   const [audioReady, setAudioReady] = useState(false);
+  const [prefetchDone, setPrefetchDone] = useState(false);
+  const [isUnlockingAudio, setIsUnlockingAudio] = useState(false);
+  const [hasEnteredStage, setHasEnteredStage] = useState(false);
+  const hasEnteredStageRef = useRef(false);
+  hasEnteredStageRef.current = hasEnteredStage;
   const [sampleProgress, setSampleProgress] = useState({ loaded: 0, total: 26 });
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
   const [tempoZone, setTempoZone] = useState<"slow" | "steady" | "fast">("steady");
@@ -1218,9 +1223,13 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   }
 
   useEffect(() => {
-    void engineRef.current?.prefetchSalamanderSamples(undefined, (loaded, total) => {
-      setSampleProgress({ loaded, total });
-    });
+    void engineRef.current
+      ?.prefetchSalamanderSamples(undefined, (loaded, total) => {
+        setSampleProgress({ loaded, total });
+      })
+      .finally(() => {
+        setPrefetchDone(true);
+      });
 
     // Preload Blender Cycles 2.5D Turntable assets (works on both localhost and GitHub Pages base URL)
     const base =
@@ -1369,9 +1378,16 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     };
   }, []);
 
-  // Any non-modifier key plays next note; disabled during completion finale
+  // Any non-modifier key plays next note; disabled during completion finale or before entering stage
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!hasEnteredStageRef.current) {
+        if (e.code === "Space" || e.code === "Enter") {
+          e.preventDefault();
+          void handleEnterStageRef.current();
+        }
+        return;
+      }
       if (perfRef.current.isCompleted) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
         return;
@@ -4339,6 +4355,26 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [payload]);
 
+  const handleEnterStage = async () => {
+    if (hasEnteredStageRef.current || isUnlockingAudio) return;
+    setIsUnlockingAudio(true);
+    try {
+      const engine = engineRef.current;
+      if (engine) {
+        await engine.init(0);
+        setAudioReady(true);
+        await engine.loadSalamanderSamples(undefined, (loaded, total) => {
+          setSampleProgress({ loaded, total });
+        });
+      }
+    } finally {
+      setIsUnlockingAudio(false);
+      setHasEnteredStage(true);
+    }
+  };
+  const handleEnterStageRef = useRef(handleEnterStage);
+  handleEnterStageRef.current = handleEnterStage;
+
   const ensureAudioReady = async () => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -4408,6 +4444,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   };
 
   const triggerTouchAt = (clientX: number, clientY: number) => {
+    if (!hasEnteredStageRef.current) return;
     if (perfRef.current.isCompleted) return;
     if (isAutoPlayingRef.current) stopAutoPlay();
     const engine = engineRef.current;
@@ -4439,7 +4476,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     if (!el) return;
 
     const onTouchStart = (e: TouchEvent) => {
-      if (perfRef.current.isCompleted) return;
+      if (!hasEnteredStageRef.current || perfRef.current.isCompleted) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-hud='true']")) return;
       lastTouchStartMsRef.current = performance.now();
@@ -4452,7 +4489,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (perfRef.current.isCompleted) return;
+      if (!hasEnteredStageRef.current || perfRef.current.isCompleted) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-hud='true']")) return;
       e.preventDefault();
@@ -5026,6 +5063,73 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
               {activeAmazingGraceLyric.nextLine}
             </p>
           )}
+        </div>
+      )}
+
+      {/* Touch Pianist-style Minimal Concert Loading & Start Overlay (unlocks AudioContext + decodes real piano samples before note 1) */}
+      {!hasEnteredStage && (
+        <div
+          data-hud="true"
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (prefetchDone) void handleEnterStage();
+          }}
+          onTouchStart={(e) => {
+            e.preventDefault();
+            if (prefetchDone) void handleEnterStage();
+          }}
+          className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#06040b]/94 px-6 text-center backdrop-blur-xl transition-opacity duration-500 select-none"
+        >
+          <div className="flex w-full max-w-sm flex-col items-center">
+            <div className="mb-3 flex items-center gap-3 text-[11px] tracking-[0.34em] text-[#d8c08a]/80 uppercase">
+              <span className="h-px w-8 bg-gradient-to-r from-transparent to-[#d8c08a]/55" />
+              <span className="font-recital italic">Touch Piano</span>
+              <span className="h-px w-8 bg-gradient-to-l from-transparent to-[#d8c08a]/55" />
+            </div>
+
+            <h1 className="font-recital text-3xl font-normal tracking-wide text-[#f6efe2] sm:text-4xl">
+              달빛의 정원
+            </h1>
+            <p className="font-recital mt-2 text-xs tracking-wider text-[#d8c08a]/75 sm:text-sm">
+              {activeSongMeta.composer} — {activeSongMeta.title}
+            </p>
+
+            {/* Progress Bar */}
+            <div className="mt-8 w-56 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-1 rounded-full bg-gradient-to-r from-[#b89452] via-[#e4c88b] to-[#f7ecd2] transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((sampleProgress.loaded / Math.max(1, sampleProgress.total)) * 100),
+                  )}%`,
+                }}
+              />
+            </div>
+
+            <div className="mt-6 min-h-[54px] flex flex-col items-center justify-center">
+              {!prefetchDone ? (
+                <p className="font-mono text-xs tracking-widest text-[#e4c88b]/80">
+                  그랜드 피아노 음원 불러오는 중 ·{" "}
+                  {Math.min(
+                    100,
+                    Math.round((sampleProgress.loaded / Math.max(1, sampleProgress.total)) * 100),
+                  )}
+                  %
+                </p>
+              ) : isUnlockingAudio ? (
+                <p className="font-recital text-sm tracking-widest text-[#f4e4bc] animate-pulse">
+                  피아노 조율 중...
+                </p>
+              ) : (
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#d8c08a]/55 bg-[#d8c08a]/15 px-7 py-3 text-sm font-medium tracking-wide text-[#faf0d7] shadow-[0_0_28px_rgba(216,192,138,0.18)] transition hover:bg-[#d8c08a]/25">
+                  <Play className="h-4 w-4 fill-[#e4c88b] text-[#e4c88b]" />
+                  <span>화면을 터치해 시작하기</span>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
