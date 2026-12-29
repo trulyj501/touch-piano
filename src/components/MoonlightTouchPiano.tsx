@@ -1223,12 +1223,16 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   }
 
   useEffect(() => {
+    let autoEnterTimer: number | null = null;
     void engineRef.current
       ?.prefetchSalamanderSamples(undefined, (loaded, total) => {
         setSampleProgress({ loaded, total });
       })
       .finally(() => {
         setPrefetchDone(true);
+        autoEnterTimer = window.setTimeout(() => {
+          setHasEnteredStage(true);
+        }, 220);
       });
 
     // Preload Blender Cycles 2.5D Turntable assets (works on both localhost and GitHub Pages base URL)
@@ -1249,6 +1253,10 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     const drumsImg = new Image();
     drumsImg.src = `${base}assets/drums-3d-dock.jpg`;
     drums3dDockImgRef.current = drumsImg;
+
+    return () => {
+      if (autoEnterTimer !== null) window.clearTimeout(autoEnterTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -5066,30 +5074,23 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         </div>
       )}
 
-      {/* Touch Pianist-style Minimal Concert Loading & Start Overlay (unlocks AudioContext + decodes real piano samples before note 1) */}
+      {/* Minimal Concert Loading Overlay (auto-dismisses immediately when sample loading completes) */}
       {!hasEnteredStage && (
         <div
           data-hud="true"
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            if (prefetchDone) void handleEnterStage();
-          }}
-          onTouchStart={(e) => {
-            e.preventDefault();
-            if (prefetchDone) void handleEnterStage();
-          }}
-          className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#06040b]/94 px-6 text-center backdrop-blur-xl transition-opacity duration-500 select-none"
+          className={`fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#06040b]/94 px-6 text-center backdrop-blur-xl transition-opacity duration-300 select-none ${
+            prefetchDone ? "pointer-events-none opacity-0" : "opacity-100"
+          }`}
         >
           <div className="flex w-full max-w-sm flex-col items-center">
             <div className="mb-3 flex items-center gap-3 text-[11px] tracking-[0.34em] text-[#d8c08a]/80 uppercase">
               <span className="h-px w-8 bg-gradient-to-r from-transparent to-[#d8c08a]/55" />
-              <span className="font-recital italic">Touch Piano</span>
+              <span className="font-recital italic">One Touch Play</span>
               <span className="h-px w-8 bg-gradient-to-l from-transparent to-[#d8c08a]/55" />
             </div>
 
             <h1 className="font-recital text-3xl font-normal tracking-wide text-[#f6efe2] sm:text-4xl">
-              달빛의 정원
+              원 터치 플레이
             </h1>
             <p className="font-recital mt-2 text-xs tracking-wider text-[#d8c08a]/75 sm:text-sm">
               {activeSongMeta.composer} — {activeSongMeta.title}
@@ -5108,26 +5109,15 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
               />
             </div>
 
-            <div className="mt-6 min-h-[54px] flex flex-col items-center justify-center">
-              {!prefetchDone ? (
-                <p className="font-mono text-xs tracking-widest text-[#e4c88b]/80">
-                  그랜드 피아노 음원 불러오는 중 ·{" "}
-                  {Math.min(
-                    100,
-                    Math.round((sampleProgress.loaded / Math.max(1, sampleProgress.total)) * 100),
-                  )}
-                  %
-                </p>
-              ) : isUnlockingAudio ? (
-                <p className="font-recital text-sm tracking-widest text-[#f4e4bc] animate-pulse">
-                  피아노 조율 중...
-                </p>
-              ) : (
-                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#d8c08a]/55 bg-[#d8c08a]/15 px-7 py-3 text-sm font-medium tracking-wide text-[#faf0d7] shadow-[0_0_28px_rgba(216,192,138,0.18)] transition hover:bg-[#d8c08a]/25">
-                  <Play className="h-4 w-4 fill-[#e4c88b] text-[#e4c88b]" />
-                  <span>화면을 터치해 시작하기</span>
-                </div>
-              )}
+            <div className="mt-6 flex min-h-[28px] flex-col items-center justify-center">
+              <p className="font-mono text-xs tracking-widest text-[#e4c88b]/80">
+                {prefetchDone
+                  ? "준비 완료"
+                  : `그랜드 피아노 음원 불러오는 중 · ${Math.min(
+                      100,
+                      Math.round((sampleProgress.loaded / Math.max(1, sampleProgress.total)) * 100),
+                    )}%`}
+              </p>
             </div>
           </div>
         </div>
