@@ -128,9 +128,9 @@ export class BalladTouchEngine {
   private applauseMasterGain: GainNode | null = null;
   private applauseSources: AudioBufferSourceNode[] = [];
 
-  // 오터치 방어 기본값 (단일 터치 잠금 + 빠른 연타 응답 유지)
-  private cooldownMs = 45;
-  private edgeSafeZonePx = 32;
+  // 가장자리 오터치 방어 (Touch Pianist 방식: 두 손·멀티터치 자유 입력, 잠금 없음)
+  private cooldownMs = 0;
+  private edgeSafeZonePx = 0;
   private activePointers = new Set<number>();
   private lastAllReleasedMs = 0;
   private lastValidTouchMs = 0;
@@ -437,9 +437,8 @@ export class BalladTouchEngine {
   }
 
   /**
-   * 단일 터치 잠금 판정:
-   * 화면에 손이 하나라도 닿아 있으면 추가 손가락·양손·떨림 바운스를 전부 무시하고,
-   * 모든 손이 떨어진 뒤 cooldownMs 이후의 첫 접촉만 1음으로 인정합니다.
+   * Touch Pianist 방식 즉시 판정:
+   * 다른 손가락이 화면에 닿아 있어도 새 접촉을 즉시 1음으로 인정 (두 손 교대·동시 터치 완전 지원, 잠금 없음).
    */
   evaluatePointerDown(e: {
     clientX: number;
@@ -458,18 +457,7 @@ export class BalladTouchEngine {
     }
 
     const nowMs = performance.now();
-    const pointerId = typeof e.pointerId === "number" ? e.pointerId : -1;
-
-    if (this.activePointers.size > 0) {
-      if (pointerId >= 0) this.activePointers.add(pointerId);
-      return { accepted: false, dynamicScale: 1 };
-    }
-    if (pointerId >= 0) this.activePointers.add(pointerId);
-
-    if (
-      nowMs - this.lastValidTouchMs < this.cooldownMs ||
-      nowMs - this.lastAllReleasedMs < this.cooldownMs
-    ) {
+    if (this.cooldownMs > 0 && nowMs - this.lastValidTouchMs < this.cooldownMs) {
       return { accepted: false, dynamicScale: 1 };
     }
     this.lastValidTouchMs = nowMs;

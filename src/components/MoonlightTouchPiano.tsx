@@ -558,7 +558,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     activeAmazingGraceLyric: null,
   });
   const [showSettings, setShowSettings] = useState(false);
-  const [edgeSafeZonePx, setEdgeSafeZonePx] = useState(32);
+  const [edgeSafeZonePx, setEdgeSafeZonePx] = useState(0);
   const [showPipesGuideLine, setShowPipesGuideLine] = useState(false);
   const showPipesGuideLineRef = useRef(false);
   showPipesGuideLineRef.current = showPipesGuideLine;
@@ -573,6 +573,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const finaleTimerRef = useRef<number | null>(null);
   const playStartedAtRef = useRef<number | null>(null);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<BalladTouchEngine | null>(null);
   const autoTimerRef = useRef<number | null>(null);
@@ -4344,7 +4345,8 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     await engine.init(0);
     if (!audioReady) {
       setAudioReady(true);
-      await engine.loadSalamanderSamples(undefined, (loaded, total) => {
+      // Decode samples asynchronously in background so the very first tap plays with 0ms delay!
+      void engine.loadSalamanderSamples(undefined, (loaded, total) => {
         setSampleProgress({ loaded, total });
       });
     }
@@ -4405,13 +4407,12 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
     rebuildVisualScore(payload);
   };
 
-  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const triggerTouchAt = (clientX: number, clientY: number) => {
     if (perfRef.current.isCompleted) return;
-    if ((e.target as HTMLElement).closest("[data-hud='true']")) return;
-    if (isAutoPlaying) stopAutoPlay();
+    if (isAutoPlayingRef.current) stopAutoPlay();
     const engine = engineRef.current;
     if (!engine) return;
-    const verdict = engine.evaluatePointerDown(e);
+    const verdict = engine.evaluatePointerDown({ clientX, clientY });
     if (!verdict.accepted) return;
 
     if (audioReady) {
@@ -4422,6 +4423,69 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
         engineRef.current?.triggerNextStep(scale);
       });
     }
+  };
+
+  // Track last native touchstart timestamp so pointerdown(touch) never double-fires on touchscreens
+  // while still working 100% on pointer-only touch monitors (e.g. Windows/webOS touch drivers without touchstart)
+  const lastTouchStartMsRef = useRef(0);
+
+  // Native non-passive touchstart & touchmove listeners (Touch Pianist style):
+  // Blocks LG webOS / iOS / Android pinch-zoom & multi-touch gesture hijacking and fires every new finger immediately!
+  const triggerTouchAtRef = useRef(triggerTouchAt);
+  triggerTouchAtRef.current = triggerTouchAt;
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (perfRef.current.isCompleted) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-hud='true']")) return;
+      lastTouchStartMsRef.current = performance.now();
+      // Prevent browser multi-touch pinch-zoom / scroll / long-press from stealing two-hand touches
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i += 1) {
+        const t = e.changedTouches[i];
+        triggerTouchAtRef.current(t.clientX, t.clientY);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (perfRef.current.isCompleted) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-hud='true']")) return;
+      e.preventDefault();
+    };
+
+    const onTouchEnd = () => {
+      for (const nv of perfRef.current.notes) {
+        if (nv.isPlayed && nv.emitParticlesAllowed && !nv.holdUntilPedalReset && nv.durationMs <= 350) {
+          nv.emitParticlesAllowed = false;
+        }
+      }
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: false });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, []);
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only skip pointerdown(touch) when native touchstart just handled it (supports BOTH touchstart & pointer-only touchscreens!)
+    if (e.pointerType === "touch" && performance.now() - lastTouchStartMsRef.current < 500) {
+      return;
+    }
+    if (perfRef.current.isCompleted) return;
+    if ((e.target as HTMLElement).closest("[data-hud='true']")) return;
+    triggerTouchAt(e.clientX, e.clientY);
   };
 
   const handleNextSong = () => {
@@ -4528,6 +4592,7 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
 
   return (
     <div
+      ref={stageRef}
       onPointerDown={handleStagePointerDown}
       onPointerUp={handleStagePointerUp}
       onPointerCancel={handleStagePointerUp}
