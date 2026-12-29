@@ -140,8 +140,8 @@ export class BalladTouchEngine {
     this.callbacks = callbacks;
   }
 
-  /** 사용자 제스처(시작 버튼 클릭) 시 호출 */
-  async init(reverbWet = 0): Promise<void> {
+  /** 사용자 제스처(시작/첫 터치) 또는 사전 디코딩 시 호출 */
+  async init(reverbWet = 0, shouldResume = true): Promise<void> {
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -255,7 +255,7 @@ export class BalladTouchEngine {
       }
     }
 
-    if (this.ctx.state === "suspended") {
+    if (shouldResume && this.ctx.state === "suspended") {
       await this.ctx.resume();
     }
   }
@@ -265,28 +265,44 @@ export class BalladTouchEngine {
     return this.recordDest?.stream ?? null;
   }
 
-  /** 페이지 로드 시 AudioContext 없이도 Salamander mp3 바이너리를 미리 받아둡니다 */
+  /** 페이지 로드 시 Salamander mp3 바이너리를 미리 받아 AudioBuffer 디코딩까지 완료합니다 (resume 대기 없음) */
   async prefetchSalamanderSamples(
     baseUrl = "https://tonejs.github.io/audio/salamander/",
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<void> {
     if (this.isPreloading) return;
     this.isPreloading = true;
+    try {
+      await this.init(0, false);
+    } catch {
+      // AudioContext 생성 실패 시에도 바이너리 prefetch는 계속 진행
+    }
     const entries = Object.entries(SALAMANDER_MAP);
     let loaded = 0;
 
     await Promise.allSettled(
       entries.map(async ([midiStr, file]) => {
         const midi = Number(midiStr);
-        if (this.prefetchedBuffers.has(midi) || this.samples.has(midi)) {
+        if (this.samples.has(midi)) {
           loaded += 1;
           onProgress?.(loaded, entries.length);
           return;
         }
-        const res = await fetch(`${baseUrl}${file}`);
-        if (!res.ok) return;
-        const buf = await res.arrayBuffer();
-        this.prefetchedBuffers.set(midi, buf);
+        let buf = this.prefetchedBuffers.get(midi);
+        if (!buf) {
+          const res = await fetch(`${baseUrl}${file}`);
+          if (!res.ok) return;
+          buf = await res.arrayBuffer();
+          this.prefetchedBuffers.set(midi, buf);
+        }
+        if (this.ctx && !this.samples.has(midi)) {
+          try {
+            const decoded = await this.ctx.decodeAudioData(buf.slice(0));
+            this.samples.set(midi, decoded);
+          } catch {
+            // 첫 터치 시 loadSalamanderSamples가 재시도하도록 무시
+          }
+        }
         loaded += 1;
         onProgress?.(loaded, entries.length);
       }),

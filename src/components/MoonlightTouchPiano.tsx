@@ -4386,10 +4386,10 @@ export const MoonlightTouchPiano: React.FC<MoonlightTouchPianoProps> = ({
   const ensureAudioReady = async () => {
     const engine = engineRef.current;
     if (!engine) return;
-    await engine.init(0);
+    await engine.init(0, true);
     if (!audioReady) {
       setAudioReady(true);
-      // Decode samples asynchronously in background so the very first tap plays with 0ms delay!
+      // Samples are already decoded during loading screen; run as a quick no-op fallback if any failed
       void engine.loadSalamanderSamples(undefined, (loaded, total) => {
         setSampleProgress({ loaded, total });
       });
